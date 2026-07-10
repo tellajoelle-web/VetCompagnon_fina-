@@ -1,0 +1,77 @@
+name: vetcompagnon
+description: "VetCompagnon — Application de gestion de clinique vétérinaire."
+publish_to: 'none'
+version: 1.0.0+1
+
+environment:
+  sdk: '>=3.3.0 <4.0.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+  cupertino_icons: ^1.0.6
+
+  # --- Architecture & Gestion d'état ---
+  provider: ^6.1.2
+
+  # --- Réseau & API ---
+  dio: ^5.5.0+1
+  pretty_dio_logger: ^1.4.0
+
+  # --- Routage ---
+  go_router: ^14.2.0
+
+  # --- Stockage local ---
+  flutter_secure_storage: ^9.2.2
+  shared_preferences: ^2.2.3
+  path_provider: ^2.1.4
+  connectivity_plus: ^6.0.3
+
+  # --- Notifications Push ---
+  onesignal_flutter: ^5.2.2
+
+  # --- UI & Design ---
+  google_fonts: ^6.2.1
+  flutter_svg: ^2.0.10+1
+  cached_network_image: ^3.4.0
+  flutter_animate: ^4.5.0
+  shimmer: ^3.0.0
+  google_nav_bar: ^5.0.6
+  fl_chart: ^0.68.0
+
+  # --- Utilitaires ---
+  intl: ^0.19.0
+  image_picker: ^1.1.2
+  file_picker: ^8.0.3
+  url_launcher: ^6.3.0
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^4.0.0
+  flutter_launcher_icons: ^0.13.1
+  flutter_native_splash: ^2.4.1
+
+flutter:
+  uses-material-design: true
+
+  assets:
+    - assets/
+    - assets/icons/
+    - assets/images/
+
+flutter_launcher_icons:
+  android: true
+  ios: true
+  image_path: "assets/images/logo.png"
+  min_sdk_android: 21
+  remove_alpha_ios: true
+
+flutter_native_splash:
+  color: "#FFFFFF"
+  color_dark: "#0F1A14"
+  image: "assets/images/logo.png"
+  android_12:
+    image: "assets/images/logo.png"
+    color: "#FFFFFF"
+    color_dark: "#0F1A14"
