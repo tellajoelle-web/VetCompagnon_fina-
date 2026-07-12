@@ -1,273 +1,225 @@
+/// Détail d'une hospitalisation avec logs cliniques.
+library;
+
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import 'package:intl/intl.dart';
 
-import 'package:vetcompagnon/core/theme/app_colors.dart';
-import 'package:vetcompagnon/core/theme/app_text_styles.dart';
-import 'package:vetcompagnon/core/utils/date_utils.dart';
-import 'package:vetcompagnon/data/models/hospitalization_model.dart';
-import 'package:vetcompagnon/providers/hospitalization_provider.dart';
-import 'package:vetcompagnon/shared/feedback/snackbars.dart';
-import 'package:vetcompagnon/shared/widgets/app_button.dart';
-import 'package:vetcompagnon/shared/widgets/app_text_field.dart';
+import '../../../providers/hospitalization_provider.dart';
+import '../../../shared/widgets/error_state.dart';
+import '../../../shared/widgets/skeleton_loader.dart';
 
 class HospitalizationDetailScreen extends StatefulWidget {
-  const HospitalizationDetailScreen({super.key, required this.hospitalizationId});
   final String hospitalizationId;
+  const HospitalizationDetailScreen({super.key, required this.hospitalizationId});
 
   @override
   State<HospitalizationDetailScreen> createState() => _HospitalizationDetailScreenState();
 }
 
 class _HospitalizationDetailScreenState extends State<HospitalizationDetailScreen> {
-  HospitalizationModel? _hosp;
-  bool _loading = true;
+  final _dateFormatter = DateFormat('dd/MM/yyyy HH:mm');
 
   @override
   void initState() {
     super.initState();
-    _load();
-  }
-
-  Future<void> _load() async {
-    final provider = context.read<HospitalizationProvider>();
-    final data = await provider.getDetail(widget.hospitalizationId);
-    if (mounted) setState(() { _hosp = data; _loading = false; });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      context.read<HospitalizationProvider>().loadHospitalizationDetail(widget.hospitalizationId);
+    });
   }
 
   @override
   Widget build(BuildContext context) {
-    if (_loading) {
-      return Scaffold(appBar: AppBar(title: const Text('Hospitalisation')), body: const Center(child: CircularProgressIndicator()));
-    }
-    final h = _hosp;
-    if (h == null) {
-      return Scaffold(appBar: AppBar(), body: const Center(child: Text('Introuvable')));
-    }
+    final provider = context.watch<HospitalizationProvider>();
+    final theme = Theme.of(context);
 
     return Scaffold(
-      appBar: AppBar(title: Text(h.animal?.name ?? 'Hospitalisation')),
-      body: ListView(
-        padding: const EdgeInsets.all(16),
+      appBar: AppBar(title: const Text('Détail hospitalisation')),
+      body: _buildBody(context, provider, theme),
+    );
+  }
+
+  Widget _buildBody(BuildContext context, HospitalizationProvider provider, ThemeData theme) {
+    switch (provider.detailState) {
+      case ViewState.loading:
+        return const Padding(padding: EdgeInsets.all(16), child: ListSkeleton(itemCount: 4));
+      case ViewState.error:
+        return ErrorState.generic(
+          message: provider.detailFailure?.message,
+          onRetry: () => provider.loadHospitalizationDetail(widget.hospitalizationId),
+        );
+      case ViewState.success:
+        final hosp = provider.currentHospitalization;
+        if (hosp == null) return const SizedBox.shrink();
+        return _buildContent(context, hosp, theme);
+      case ViewState.initial:
+        return const SizedBox.shrink();
+    }
+  }
+
+  Widget _buildContent(BuildContext context, dynamic hosp, ThemeData theme) {
+    return SingleChildScrollView(
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          _InfoCard(title: 'Informations', children: [
-            _row('Statut', h.statusLabel),
-            _row('Cage', h.cageNumber ?? '—'),
-            _row('Motif d\'admission', h.admissionReason ?? '—'),
-            if (h.admissionDate != null) _row('Date d\'admission', AppDateUtils.formatDateTime(DateTime.tryParse(h.admissionDate!) ?? DateTime.now())),
-            if (h.dischargeDate != null) _row('Date de sortie', AppDateUtils.formatDateTime(DateTime.tryParse(h.dischargeDate!) ?? DateTime.now())),
-            if (h.responsibleVet != null) _row('Vétérinaire', h.responsibleVet!.fullName),
-          ]),
-          const SizedBox(height: 16),
-          if (h.dischargeSummary != null)
-            _InfoCard(title: 'Résumé de sortie', children: [_row('Résumé', h.dischargeSummary!)]),
-          if (h.dischargeInstructions != null) ...[
-            const SizedBox(height: 12),
-            _InfoCard(title: 'Instructions', children: [_row('Instructions', h.dischargeInstructions!)]),
-          ],
-          const SizedBox(height: 16),
-          Text('Constantes cliniques (${h.logs.length})', style: AppTextStyles.titleMedium),
-          const SizedBox(height: 8),
-          ...h.logs.map((log) => _LogCard(log: log)),
-          const SizedBox(height: 16),
-          if (h.status == 'ADMITTED') ...[
-            AppButton(text: 'Ajouter un relevé', onPressed: () => _showAddLogDialog(), icon: Icons.add),
-            const SizedBox(height: 8),
-            AppButton(
-              text: 'Enregistrer la sortie',
-              onPressed: () => _showDischargeDialog(),
-              icon: Icons.exit_to_app,
+          // Carte principale
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Container(
+                        width: 64, height: 64,
+                        decoration: BoxDecoration(color: theme.colorScheme.primaryContainer, borderRadius: BorderRadius.circular(12)),
+                        child: Icon(Icons.pets, size: 32, color: theme.colorScheme.onPrimaryContainer),
+                      ),
+                      const SizedBox(width: 16),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(hosp.animal?.name ?? 'Animal inconnu', style: theme.textTheme.titleLarge?.copyWith(fontWeight: FontWeight.bold)),
+                            Text('Cage: ${hosp.cageNumber ?? '—'}', style: theme.textTheme.bodyMedium),
+                          ],
+                        ),
+                      ),
+                      _buildStatusChip(hosp.status, theme),
+                    ],
+                  ),
+                  const Divider(height: 24),
+                  _infoRow('Admis le', _dateFormatter.format(hosp.admissionDate)),
+                  if (hosp.admissionReason != null) _infoRow('Motif', hosp.admissionReason!),
+                  if (hosp.responsibleVet != null) _infoRow('Vétérinaire', hosp.responsibleVet!.displayName),
+                  if (hosp.isBilled) _infoRow('Facturation', '✅ Facturé', color: Colors.green),
+                ],
+              ),
             ),
-          ],
-          if (h.status == 'DISCHARGED' && !h.isBilled) ...[
-            const SizedBox(height: 8),
-            AppButton(
-              text: 'Facturer le séjour',
-              onPressed: () => _showBillDialog(),
-              icon: Icons.receipt,
-            ),
-          ],
+          ),
+          const SizedBox(height: 24),
+
+          // Logs cliniques
+          Text('Logs cliniques (${hosp.logs.length})', style: theme.textTheme.titleMedium),
+          const SizedBox(height: 12),
+          if (hosp.logs.isEmpty)
+            const Card(child: Padding(padding: EdgeInsets.all(24), child: Center(child: Text('Aucun log enregistré'))))
+          else
+            _buildLogsTimeline(context, hosp.logs, theme),
         ],
       ),
     );
   }
 
-  String _row(String label, String value) => '$label: $value';
-
-  void _showAddLogDialog() {
-    final tempCtrl = TextEditingController();
-    final weightCtrl = TextEditingController();
-    final heartCtrl = TextEditingController();
-    final obsCtrl = TextEditingController();
-    final treatmentsCtrl = TextEditingController();
-    showDialog(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Nouveau relevé de constantes'),
-        content: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
+  Widget _buildLogsTimeline(BuildContext context, List<dynamic> logs, ThemeData theme) {
+    return ListView.builder(
+      shrinkWrap: true,
+      physics: const NeverScrollableScrollPhysics(),
+      itemCount: logs.length,
+      itemBuilder: (context, index) {
+        final log = logs[logs.length - 1 - index]; // Ordre chronologique descendant
+        return Padding(
+          padding: const EdgeInsets.only(bottom: 12),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              AppTextField(label: 'Température (°C)', hint: 'Temp', controller: tempCtrl, keyboardType: TextInputType.number),
-              const SizedBox(height: 12),
-              AppTextField(label: 'Poids (kg)', hint: 'Poids', controller: weightCtrl, keyboardType: TextInputType.number),
-              const SizedBox(height: 12),
-              AppTextField(label: 'FC (bpm)', hint: 'Fréquence cardiaque', controller: heartCtrl, keyboardType: TextInputType.number),
-              const SizedBox(height: 12),
-              AppTextField(label: 'Traitements donnés', hint: 'Traitements', controller: treatmentsCtrl),
-              const SizedBox(height: 12),
-              AppTextField(label: 'Observations', hint: 'Observations', controller: obsCtrl, maxLines: 3),
+              Container(
+                width: 40, height: 40,
+                decoration: BoxDecoration(color: theme.colorScheme.surfaceContainerHighest, shape: BoxShape.circle),
+                child: Icon(Icons.monitor_heart, size: 20, color: theme.colorScheme.onSurfaceVariant),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Card(
+                  child: Padding(
+                    padding: const EdgeInsets.all(12),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          log.performedBy?.displayName ?? 'Personnel inconnu',
+                          style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.bold),
+                        ),
+                        Text(
+                          _dateFormatter.format(log.logDatetime),
+                          style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+                        ),
+                        const SizedBox(height: 8),
+                        _vitalsGrid(log, theme),
+                        if (log.observations != null || log.treatmentsGiven != null) ...[
+                          const Divider(height: 12),
+                          if (log.treatmentsGiven != null) Text('💊 ${log.treatmentsGiven}', style: theme.textTheme.bodySmall),
+                          if (log.observations != null) Text('📝 ${log.observations}', style: theme.textTheme.bodySmall),
+                        ],
+                      ],
+                    ),
+                  ),
+                ),
+              ),
             ],
           ),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Annuler')),
-          TextButton(
-            onPressed: () async {
-              Navigator.pop(ctx);
-              final provider = context.read<HospitalizationProvider>();
-              final ok = await provider.addLog(widget.hospitalizationId, {
-                'temperature': double.tryParse(tempCtrl.text),
-                'weight': double.tryParse(weightCtrl.text),
-                'heart_rate': int.tryParse(heartCtrl.text),
-                'treatments_given': treatmentsCtrl.text.trim().isEmpty ? null : treatmentsCtrl.text.trim(),
-                'observations': obsCtrl.text.trim().isEmpty ? null : obsCtrl.text.trim(),
-              });
-              if (mounted) AppSnackbars.success(context, ok ? 'Relevé enregistré' : 'Erreur');
-              if (ok) _load();
-            },
-            child: const Text('Enregistrer'),
-          ),
-        ],
-      ),
+        );
+      },
     );
   }
 
-  void _showDischargeDialog() {
-    final summaryCtrl = TextEditingController();
-    final instrCtrl = TextEditingController();
-    showDialog(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Sortie de l\'animal'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            AppTextField(label: 'Résumé de sortie', hint: 'Résumé', controller: summaryCtrl, maxLines: 2),
-            const SizedBox(height: 12),
-            AppTextField(label: 'Instructions thérapeutiques', hint: 'Instructions', controller: instrCtrl, maxLines: 3),
-          ],
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Annuler')),
-          TextButton(
-            onPressed: () async {
-              if (summaryCtrl.text.trim().isEmpty) return;
-              Navigator.pop(ctx);
-              final provider = context.read<HospitalizationProvider>();
-              final ok = await provider.discharge(
-                widget.hospitalizationId,
-                summaryCtrl.text.trim(),
-                instrCtrl.text.trim().isEmpty ? 'Aucune instruction' : instrCtrl.text.trim(),
-              );
-              if (mounted) AppSnackbars.success(context, ok ? 'Sortie enregistrée' : 'Erreur');
-              if (ok) _load();
-            },
-            child: const Text('Confirmer'),
-          ),
-        ],
-      ),
+  Widget _vitalsGrid(dynamic log, ThemeData theme) {
+    final items = <Widget>[];
+    if (log.weight != null) items.add(_vitalItem('Poids', '${log.weight} kg', theme));
+    if (log.temperature != null) items.add(_vitalItem('Temp.', '${log.temperature}°C', theme));
+    if (log.heartRate != null) items.add(_vitalItem('FC', '${log.heartRate} bpm', theme));
+    if (log.respiratoryRate != null) items.add(_vitalItem('FR', '${log.respiratoryRate}/min', theme));
+    if (log.appetite != null) items.add(_vitalItem('Appétit', log.appetite, theme));
+    if (log.behavior != null) items.add(_vitalItem('Comportement', log.behavior, theme));
+
+    if (items.isEmpty) return const SizedBox.shrink();
+
+    return Wrap(
+      spacing: 8,
+      runSpacing: 8,
+      children: items,
     );
   }
 
-  void _showBillDialog() {
-    final priceCtrl = TextEditingController(text: '30');
-    final chargesCtrl = TextEditingController(text: '0');
-    showDialog(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Facturer le séjour'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            AppTextField(label: 'Prix par nuit (FCFA)', hint: 'Prix', controller: priceCtrl, keyboardType: TextInputType.number),
-            const SizedBox(height: 12),
-            AppTextField(label: 'Frais de soins (FCFA)', hint: 'Frais', controller: chargesCtrl, keyboardType: TextInputType.number),
-          ],
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Annuler')),
-          TextButton(
-            onPressed: () async {
-              Navigator.pop(ctx);
-              final provider = context.read<HospitalizationProvider>();
-              final ok = await provider.billStay(
-                widget.hospitalizationId,
-                double.tryParse(priceCtrl.text) ?? 0,
-                double.tryParse(chargesCtrl.text) ?? 0,
-              );
-              if (mounted) AppSnackbars.success(context, ok ? 'Facture générée' : 'Erreur');
-              if (ok) _load();
-            },
-            child: const Text('Facturer'),
-          ),
-        ],
+  Widget _vitalItem(String label, String value, ThemeData theme) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      decoration: BoxDecoration(
+        color: theme.colorScheme.surfaceContainerHighest,
+        borderRadius: BorderRadius.circular(8),
       ),
-    );
-  }
-}
-
-class _InfoCard extends StatelessWidget {
-  const _InfoCard({required this.title, required this.children});
-  final String title;
-  final List<String> children;
-
-  @override
-  Widget build(BuildContext context) {
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(14),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(title, style: AppTextStyles.titleMedium),
-            const Divider(),
-            ...children.map((c) => Padding(
-              padding: const EdgeInsets.only(bottom: 4),
-              child: Text(c, style: AppTextStyles.bodyMedium),
-            )),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _LogCard extends StatelessWidget {
-  const _LogCard({required this.log});
-  final HospitalizationLog log;
-
-  @override
-  Widget build(BuildContext context) {
-    final dt = DateTime.tryParse(log.logDatetime ?? '');
-    return Card(
-      margin: const EdgeInsets.only(bottom: 8),
-      child: ExpansionTile(
-        tilePadding: const EdgeInsets.symmetric(horizontal: 14),
-        title: Text(dt != null ? AppDateUtils.formatDateTime(dt) : 'Relevé', style: AppTextStyles.bodyMedium),
-        subtitle: Text(
-          [
-            if (log.temperature != null) 'T: ${log.temperature}°C',
-            if (log.weight != null) 'P: ${log.weight}kg',
-            if (log.heartRate != null) 'FC: ${log.heartRate}',
-          ].join(' • '),
-          style: AppTextStyles.bodySmall.copyWith(color: AppColors.textSecondary),
-        ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
         children: [
-          if (log.observations != null) ListTile(dense: true, title: Text('Observations: ${log.observations}')),
-          if (log.treatmentsGiven != null) ListTile(dense: true, title: Text('Traitements: ${log.treatmentsGiven}')),
-          if (log.performedBy != null) ListTile(dense: true, title: Text('Par: ${log.performedBy!.fullName}')),
+          Text(label, style: theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
+          const SizedBox(width: 4),
+          Text(value, style: theme.textTheme.labelSmall?.copyWith(fontWeight: FontWeight.bold)),
         ],
       ),
+    );
+  }
+
+  Widget _infoRow(String label, String value, {Color? color}) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SizedBox(width: 100, child: Text(label, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13))),
+          Expanded(child: Text(value, style: TextStyle(fontSize: 14, color: color))),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildStatusChip(String status, ThemeData theme) {
+    final color = status == 'ADMITTED' ? Colors.green : Colors.grey;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+      decoration: BoxDecoration(color: color.withOpacity(0.1), borderRadius: BorderRadius.circular(8)),
+      child: Text(status, style: theme.textTheme.labelSmall?.copyWith(color: color, fontWeight: FontWeight.bold)),
     );
   }
 }

@@ -1,15 +1,14 @@
+/// Dashboard adaptatif selon le rôle utilisateur.
+library;
+
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
 
-import 'package:vetcompagnon/core/theme/app_colors.dart';
-import 'package:vetcompagnon/core/theme/app_text_styles.dart';
-import 'package:vetcompagnon/core/utils/date_utils.dart';
-import 'package:vetcompagnon/providers/animal_provider.dart';
-import 'package:vetcompagnon/providers/auth_provider.dart';
-import 'package:vetcompagnon/providers/notification_provider.dart';
+import '../../../config/app_routes.dart';
+import '../../../providers/auth_provider.dart';
+import '../../../providers/notification_provider.dart';
 
-/// Tableau de bord principal de la clinique.
 class DashboardScreen extends StatefulWidget {
   const DashboardScreen({super.key});
 
@@ -22,371 +21,291 @@ class _DashboardScreenState extends State<DashboardScreen> {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      final animals = context.read<AnimalProvider>();
-      final notifs = context.read<NotificationProvider>();
-      if (animals.animals.isEmpty) animals.refresh();
-      if (notifs.notifications.isEmpty) notifs.loadNotifications();
+      context.read<NotificationProvider>().loadNotifications();
     });
   }
 
   @override
   Widget build(BuildContext context) {
     final auth = context.watch<AuthProvider>();
-    final notif = context.watch<NotificationProvider>();
-    final animals = context.watch<AnimalProvider>();
     final user = auth.user;
 
+    if (user == null) {
+      return const Scaffold(body: Center(child: CircularProgressIndicator()));
+    }
+
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('VetCompagnon'),
-        actions: [
-          _NotificationBell(unreadCount: notif.unreadCount),
-          const SizedBox(width: 4),
-          _ProfileMenu(user: user, onLogout: () => _confirmLogout(context, auth)),
-          const SizedBox(width: 8),
-        ],
-      ),
-      body: RefreshIndicator(
-        onRefresh: () async {
-          await Future.wait([
-            animals.refresh(),
-            notif.loadNotifications(),
-          ]);
-        },
-        child: ListView(
-          padding: const EdgeInsets.all(16),
-          children: [
-            _WelcomeHeader(user: user),
-            const SizedBox(height: 20),
-            _QuickStatsGrid(
-              animalCount: animals.animals.length,
-              unreadCount: notif.unreadCount,
-            ),
-            const SizedBox(height: 24),
-            Text('Accès rapide', style: AppTextStyles.titleMedium),
-            const SizedBox(height: 12),
-            _QuickActions(),
-            const SizedBox(height: 24),
-            if (animals.animals.isNotEmpty) ...[
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Text('Animaux récents', style: AppTextStyles.titleMedium),
-                  TextButton(
-                    onPressed: () => context.push('/animals'),
-                    child: const Text('Voir tout'),
-                  ),
-                ],
+      body: CustomScrollView(
+        slivers: [
+          SliverAppBar(
+            expandedHeight: 140,
+            pinned: true,
+            flexibleSpace: FlexibleSpaceBar(
+              titlePadding: const EdgeInsets.only(left: 16, bottom: 16),
+              title: Text(
+                'Bonjour, ${user.firstName ?? user.email.split('@').first}',
+                style: theme.textTheme.titleLarge?.copyWith(
+                  color: Colors.white,
+                  fontWeight: FontWeight.bold,
+                ),
               ),
-              const SizedBox(height: 8),
-              _RecentAnimals(animals: animals.animals.take(5).toList()),
+              background: Container(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                    colors: [colorScheme.primary, colorScheme.primaryContainer],
+                  ),
+                ),
+              ),
+            ),
+            actions: [
+              IconButton(
+                icon: const Icon(Icons.notifications_outlined),
+                onPressed: () => context.push(AppRoutes.notifications),
+              ),
+              IconButton(
+                icon: const Icon(Icons.person_outline),
+                onPressed: () => context.push(AppRoutes.profile),
+              ),
             ],
-          ],
-        ),
-      ),
-      floatingActionButton: FloatingActionButton.extended(
-        onPressed: () => context.push('/animals/create'),
-        icon: const Icon(Icons.add),
-        label: const Text('Nouvel animal'),
-      ),
-    );
-  }
-
-  void _confirmLogout(BuildContext context, AuthProvider auth) {
-    showDialog(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Déconnexion'),
-        content: const Text('Voulez-vous vraiment vous déconnecter ?'),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Annuler')),
-          TextButton(
-            onPressed: () {
-              Navigator.pop(ctx);
-              auth.logout();
-            },
-            style: TextButton.styleFrom(foregroundColor: AppColors.error),
-            child: const Text('Déconnexion'),
+          ),
+          SliverPadding(
+            padding: const EdgeInsets.all(16),
+            sliver: SliverList(
+              delegate: SliverChildListDelegate([
+                _buildRoleCards(context, user.role),
+                const SizedBox(height: 24),
+                Text('Accès rapides', style: theme.textTheme.titleMedium),
+                const SizedBox(height: 12),
+                _buildQuickAccess(context, user.role),
+                const SizedBox(height: 24),
+                _buildRecentNotifications(context),
+              ]),
+            ),
           ),
         ],
       ),
     );
   }
-}
 
-// ─── Widgets privés ──────────────────────────────────────────────────────────
-
-class _NotificationBell extends StatelessWidget {
-  const _NotificationBell({required this.unreadCount});
-  final int unreadCount;
-
-  @override
-  Widget build(BuildContext context) {
-    return IconButton(
-      icon: Stack(
+  Widget _buildRoleCards(BuildContext context, String role) {
+    if (role == 'CLIENT') {
+      return Column(
         children: [
-          const Icon(Icons.notifications_outlined),
-          if (unreadCount > 0)
-            Positioned(
-              right: 0, top: 0,
-              child: Container(
-                padding: const EdgeInsets.all(3),
-                decoration: const BoxDecoration(
-                  color: AppColors.statusUrgent,
-                  shape: BoxShape.circle,
-                ),
-                constraints: const BoxConstraints(minWidth: 16, minHeight: 16),
-                child: Text(
-                  unreadCount > 9 ? '9+' : '$unreadCount',
-                  style: const TextStyle(color: Colors.white, fontSize: 9, fontWeight: FontWeight.bold),
-                  textAlign: TextAlign.center,
-                ),
-              ),
-            ),
-        ],
-      ),
-      onPressed: () => context.push('/notifications'),
-    );
-  }
-}
-
-class _ProfileMenu extends StatelessWidget {
-  const _ProfileMenu({required this.user, required this.onLogout});
-  final dynamic user; // UserModel
-  final VoidCallback onLogout;
-
-  @override
-  Widget build(BuildContext context) {
-    return PopupMenuButton<String>(
-      onSelected: (value) {
-        switch (value) {
-          case 'profile': context.push('/profile'); break;
-          case 'settings': context.push('/settings'); break;
-          case 'logout': onLogout(); break;
-        }
-      },
-      itemBuilder: (_) => const [
-        PopupMenuItem(value: 'profile', child: Text('Mon profil')),
-        PopupMenuItem(value: 'settings', child: Text('Paramètres')),
-        PopupMenuDivider(),
-        PopupMenuItem(value: 'logout', child: Text('Déconnexion', style: TextStyle(color: AppColors.error))),
-      ],
-      child: CircleAvatar(
-        backgroundColor: AppColors.primaryContainer,
-        child: Text(
-          (user?.displayName?.isNotEmpty ?? false)
-              ? user.displayName.substring(0, 1).toUpperCase()
-              : '?',
-          style: const TextStyle(color: AppColors.primary, fontWeight: FontWeight.bold),
-        ),
-      ),
-    );
-  }
-}
-
-class _WelcomeHeader extends StatelessWidget {
-  const _WelcomeHeader({required this.user});
-  final dynamic user;
-
-  @override
-  Widget build(BuildContext context) {
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Row(
-          children: [
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'Bonjour, Dr. ${user?.lastName ?? ""}',
-                    style: AppTextStyles.headlineSmall,
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    AppDateUtils.formatDate(DateTime.now()),
-                    style: AppTextStyles.bodyMedium.copyWith(color: AppColors.textSecondary),
-                  ),
-                ],
-              ),
-            ),
-            Icon(Icons.pets, size: 40, color: AppColors.primary),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _QuickStatsGrid extends StatelessWidget {
-  const _QuickStatsGrid({required this.animalCount, required this.unreadCount});
-  final int animalCount;
-  final int unreadCount;
-
-  @override
-  Widget build(BuildContext context) {
-    return GridView.count(
-      shrinkWrap: true,
-      physics: const NeverScrollableScrollPhysics(),
-      crossAxisCount: 2,
-      crossAxisSpacing: 12,
-      mainAxisSpacing: 12,
-      childAspectRatio: 1.6,
-      children: [
-        _StatCard(icon: Icons.pets, label: 'Animaux', value: '$animalCount', color: AppColors.primary),
-        _StatCard(icon: Icons.notifications, label: 'Notifications', value: '$unreadCount', color: AppColors.info),
-        _StatCard(icon: Icons.calendar_today, label: 'RDV aujourd\'hui', value: '—', color: AppColors.warning),
-        _StatCard(icon: Icons.inventory_2, label: 'Alertes stock', value: '—', color: AppColors.statusUrgent),
-      ],
-    );
-  }
-}
-
-class _StatCard extends StatelessWidget {
-  const _StatCard({required this.icon, required this.label, required this.value, required this.color});
-  final IconData icon;
-  final String label;
-  final String value;
-  final Color color;
-
-  @override
-  Widget build(BuildContext context) {
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(14),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            Row(
-              children: [
-                Icon(icon, size: 22, color: color),
-                const SizedBox(width: 8),
-                Expanded(child: Text(label, style: AppTextStyles.bodyMedium.copyWith(color: AppColors.textSecondary))),
-              ],
-            ),
-            Text(value, style: AppTextStyles.headlineSmall.copyWith(color: color, fontWeight: FontWeight.bold)),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _QuickActions extends StatelessWidget {
-  @override
-  Widget build(BuildContext context) {
-    final actions = [
-      _ActionItem(icon: Icons.pets, label: 'Animaux', route: '/animals', color: AppColors.primary),
-      _ActionItem(icon: Icons.calendar_today, label: 'Agenda', route: '/appointments', color: AppColors.info),
-      _ActionItem(icon: Icons.report_outlined, label: 'Signalements', route: '/signalements', color: AppColors.statusUrgent),
-      _ActionItem(icon: Icons.local_hospital, label: 'Hospitalisations', route: '/hospitalizations', color: AppColors.statusInProgress),
-      _ActionItem(icon: Icons.inventory_2, label: 'Stock', route: '/inventory', color: AppColors.warning),
-      _ActionItem(icon: Icons.account_balance, label: 'Comptabilité', route: '/accounting', color: AppColors.secondary),
-      _ActionItem(icon: Icons.people, label: 'Personnel', route: '/staff', color: AppColors.primaryContainer),
-      _ActionItem(icon: Icons.notifications, label: 'Notifications', route: '/notifications', color: AppColors.info),
-    ];
-    return GridView.count(
-      shrinkWrap: true,
-      physics: const NeverScrollableScrollPhysics(),
-      crossAxisCount: 4,
-      crossAxisSpacing: 8,
-      mainAxisSpacing: 8,
-      childAspectRatio: 0.9,
-      children: actions.map((a) => a.build(context)).toList(),
-    );
-  }
-}
-
-class _ActionItem {
-  const _ActionItem({required this.icon, required this.label, required this.route, required this.color});
-  final IconData icon;
-  final String label;
-  final String route;
-  final Color color;
-
-  Widget build(BuildContext context) {
-    return GestureDetector(
-      onTap: () => context.push(route),
-      child: Card(
-        child: Padding(
-          padding: const EdgeInsets.all(8),
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Icon(icon, size: 28, color: color),
-              const SizedBox(height: 4),
-              Flexible(
-                child: Text(
-                  label,
-                  style: AppTextStyles.labelSmall,
-                  textAlign: TextAlign.center,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ),
-            ],
+          _buildStatCard(
+            context,
+            icon: Icons.pets,
+            title: 'Mes animaux',
+            value: '—',
+            onTap: () => context.push(AppRoutes.animals),
           ),
-        ),
-      ),
-    );
+          const SizedBox(height: 12),
+          _buildStatCard(
+            context,
+            icon: Icons.calendar_today,
+            title: 'Mes rendez-vous',
+            value: '—',
+            onTap: () => context.push(AppRoutes.appointments),
+          ),
+        ],
+      );
+    } else if (role == 'VET' || role == 'SUPERVISOR') {
+      return GridView.count(
+        shrinkWrap: true,
+        physics: const NeverScrollableScrollPhysics(),
+        crossAxisCount: 2,
+        mainAxisSpacing: 12,
+        crossAxisSpacing: 12,
+        childAspectRatio: 1.3,
+        children: [
+          _buildStatCard(
+            context,
+            icon: Icons.calendar_today,
+            title: 'RDV du jour',
+            value: '—',
+            onTap: () => context.push(AppRoutes.appointments),
+          ),
+          _buildStatCard(
+            context,
+            icon: Icons.local_hospital,
+            title: 'Hospitalisés',
+            value: '—',
+            onTap: () => context.push(AppRoutes.hospitalizations),
+          ),
+          _buildStatCard(
+            context,
+            icon: Icons.inventory_2,
+            title: 'Alertes stock',
+            value: '—',
+            onTap: () => context.push(AppRoutes.inventory),
+          ),
+          _buildStatCard(
+            context,
+            icon: Icons.account_balance,
+            title: 'Factures',
+            value: '—',
+            onTap: () => context.push(AppRoutes.accounting),
+          ),
+        ],
+      );
+    } else if (role == 'SUPPLIER') {
+      return _buildStatCard(
+        context,
+        icon: Icons.shopping_cart,
+        title: 'Commandes',
+        value: '—',
+        onTap: () {},
+      );
+    }
+    return const SizedBox.shrink();
   }
-}
 
-class _RecentAnimals extends StatelessWidget {
-  const _RecentAnimals({required this.animals});
-  final List<dynamic> animals;
-
-  @override
-  Widget build(BuildContext context) {
-    return SizedBox(
-      height: 100,
-      child: ListView.separated(
-        scrollDirection: Axis.horizontal,
-        itemCount: animals.length,
-        separatorBuilder: (_, __) => const SizedBox(width: 12),
-        itemBuilder: (context, index) {
-          final a = animals[index];
-          return GestureDetector(
-            onTap: () => context.push('/animals/${a.id}'),
-            child: Card(
-              child: Container(
-                width: 160,
-                padding: const EdgeInsets.all(12),
+  Widget _buildStatCard(
+      BuildContext context, {
+        required IconData icon,
+        required String title,
+        required String value,
+        VoidCallback? onTap,
+      }) {
+    final colorScheme = Theme.of(context).colorScheme;
+    return Card(
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(16),
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Row(
+            children: [
+              Container(
+                width: 56,
+                height: 56,
+                decoration: BoxDecoration(
+                  color: colorScheme.primaryContainer,
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Icon(icon, color: colorScheme.onPrimaryContainer),
+              ),
+              const SizedBox(width: 16),
+              Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Row(
-                      children: [
-                        CircleAvatar(
-                          radius: 16,
-                          backgroundColor: AppColors.primaryContainer,
-                          child: const Icon(Icons.pets, size: 16, color: AppColors.primary),
-                        ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: Text(
-                            a.name ?? '',
-                            style: AppTextStyles.titleSmall,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 4),
                     Text(
-                      '${a.breed?.name ?? "—"} • ${a.age ?? "—"}',
-                      style: AppTextStyles.bodySmall.copyWith(color: AppColors.textSecondary),
-                      overflow: TextOverflow.ellipsis,
+                      title,
+                      style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                        color: colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                    Text(
+                      value,
+                      style: Theme.of(context).textTheme.headlineSmall?.copyWith(
+                        fontWeight: FontWeight.bold,
+                      ),
                     ),
                   ],
                 ),
               ),
-            ),
-          );
-        },
+              Icon(Icons.chevron_right, color: colorScheme.onSurfaceVariant),
+            ],
+          ),
+        ),
       ),
     );
   }
+
+  Widget _buildQuickAccess(BuildContext context, String role) {
+    final items = <_QuickItem>[
+      _QuickItem(Icons.pets, 'Animaux', AppRoutes.animals),
+      _QuickItem(Icons.event, 'RDV', AppRoutes.appointments),
+    ];
+    if (role == 'VET' || role == 'SUPERVISOR') {
+      items.addAll([
+        _QuickItem(Icons.local_hospital, 'Hospitalisations', AppRoutes.hospitalizations),
+        _QuickItem(Icons.account_balance, 'Comptabilité', AppRoutes.accounting),
+        _QuickItem(Icons.inventory_2, 'Inventaire', AppRoutes.inventory),
+        _QuickItem(Icons.groups, 'Staff', AppRoutes.staff),
+      ]);
+    }
+    return Wrap(
+      spacing: 12,
+      runSpacing: 12,
+      children: items
+          .map((i) => ActionChip(
+        avatar: Icon(i.icon, size: 18),
+        label: Text(i.label),
+        onPressed: () => context.push(i.route),
+      ))
+          .toList(),
+    );
+  }
+
+  Widget _buildRecentNotifications(BuildContext context) {
+    final notif = context.watch<NotificationProvider>();
+    final list = notif.notifications.take(3).toList();
+    final colorScheme = Theme.of(context).colorScheme;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Text('Notifications récentes',
+                style: Theme.of(context).textTheme.titleMedium),
+            TextButton(
+              onPressed: () => context.push(AppRoutes.notifications),
+              child: const Text('Voir tout'),
+            ),
+          ],
+        ),
+        if (list.isEmpty)
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(24),
+              child: Center(
+                child: Column(
+                  children: [
+                    Icon(Icons.notifications_none,
+                        size: 48, color: colorScheme.onSurfaceVariant),
+                    const SizedBox(height: 8),
+                    const Text('Aucune notification'),
+                  ],
+                ),
+              ),
+            ),
+          )
+        else
+          ...list.map((n) => Card(
+            child: ListTile(
+              leading: CircleAvatar(
+                backgroundColor: n.isRead
+                    ? Colors.grey.shade200
+                    : colorScheme.primaryContainer,
+                child: Icon(Icons.notifications,
+                    size: 20,
+                    color: n.isRead
+                        ? Colors.grey
+                        : colorScheme.onPrimaryContainer),
+              ),
+              title: Text(n.title,
+                  maxLines: 1, overflow: TextOverflow.ellipsis),
+              subtitle: Text(n.body,
+                  maxLines: 2, overflow: TextOverflow.ellipsis),
+              onTap: () => notif.markAsRead(n.id),
+            ),
+          )),
+      ],
+    );
+  }
+}
+
+class _QuickItem {
+  final IconData icon;
+  final String label;
+  final String route;
+  _QuickItem(this.icon, this.label, this.route);
 }

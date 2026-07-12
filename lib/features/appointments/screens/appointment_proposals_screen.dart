@@ -1,16 +1,18 @@
-import 'package:flutter/material.dart';
-import 'package:flutter_animate/flutter_animate.dart';
-import 'package:provider/provider.dart';
+/// Liste des propositions de RDV (VET/SUPERVISOR).
+/// Permet d'accepter ou de reprogrammer les demandes des clients.
+library;
 
-import 'package:vetcompagnon/core/theme/app_colors.dart';
-import 'package:vetcompagnon/core/theme/app_text_styles.dart';
-import 'package:vetcompagnon/core/utils/date_utils.dart';
-import 'package:vetcompagnon/data/models/appointment_proposal_model.dart';
-import 'package:vetcompagnon/providers/appointment_proposal_provider.dart';
-import 'package:vetcompagnon/shared/feedback/snackbars.dart';
-import 'package:vetcompagnon/shared/widgets/empty_state.dart';
-import 'package:vetcompagnon/shared/widgets/error_state.dart';
-import 'package:vetcompagnon/shared/widgets/skeleton_loader.dart';
+import 'package:flutter/material.dart';
+import 'package:go_router/go_router.dart';
+import 'package:provider/provider.dart';
+import 'package:intl/intl.dart';
+
+import '../../../data/models/appointment_proposal_model.dart';
+import '../../../providers/appointment_proposal_provider.dart';
+import '../../../shared/feedback/snackbars.dart';
+import '../../../shared/widgets/empty_state.dart';
+import '../../../shared/widgets/error_state.dart';
+import '../../../shared/widgets/skeleton_loader.dart';
 
 class AppointmentProposalsScreen extends StatefulWidget {
   const AppointmentProposalsScreen({super.key});
@@ -20,176 +22,146 @@ class AppointmentProposalsScreen extends StatefulWidget {
 }
 
 class _AppointmentProposalsScreenState extends State<AppointmentProposalsScreen> {
+  String? _statusFilter;
+  final _dateFormatter = DateFormat('dd/MM/yyyy à HH:mm');
+
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      context.read<AppointmentProposalProvider>().loadProposals();
+      context.read<AppointmentProposalProvider>().loadProposals(status: _statusFilter);
     });
   }
 
   @override
   Widget build(BuildContext context) {
     final provider = context.watch<AppointmentProposalProvider>();
+    final theme = Theme.of(context);
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Propositions de RDV')),
-      body: Column(
-        children: [
-          _FilterBar(provider: provider),
-          Expanded(child: _buildBody(provider)),
+      appBar: AppBar(
+        title: const Text('Propositions de RDV'),
+        actions: [
+          PopupMenuButton<String>(
+            icon: const Icon(Icons.filter_list),
+            onSelected: (value) {
+              setState(() => _statusFilter = value == 'all' ? null : value);
+              provider.loadProposals(status: _statusFilter);
+            },
+            itemBuilder: (_) => [
+              const PopupMenuItem(value: 'all', child: Text('Toutes')),
+              const PopupMenuItem(value: 'PENDING', child: Text('En attente')),
+              const PopupMenuItem(value: 'ACCEPTED', child: Text('Acceptées')),
+              const PopupMenuItem(value: 'RESCHEDULED', child: Text('Reprogrammées')),
+              const PopupMenuItem(value: 'REJECTED', child: Text('Rejetées')),
+            ],
+          ),
         ],
       ),
+      body: _buildBody(context, provider),
     );
   }
 
-  Widget _buildBody(AppointmentProposalProvider provider) {
-    if (provider.isLoading && provider.proposals.isEmpty) {
-      return ListView(children: List.generate(4, (_) => const SkeletonListItem()));
-    }
-    if (provider.error != null && provider.proposals.isEmpty) {
-      return ErrorState(message: provider.error!, onRetry: provider.loadProposals);
-    }
-    if (provider.proposals.isEmpty) {
-      return const EmptyState(
-        icon: Icons.schedule_outlined,
-        title: 'Aucune proposition',
-        subtitle: 'Les demandes de RDV des clients apparaîtront ici',
-      );
-    }
-    return RefreshIndicator(
-      onRefresh: provider.loadProposals,
-      child: ListView.separated(
-        padding: const EdgeInsets.all(16),
-        itemCount: provider.proposals.length,
-        separatorBuilder: (_, __) => const SizedBox(height: 12),
-        itemBuilder: (context, index) {
-          final p = provider.proposals[index];
-          return _ProposalCard(
-            proposal: p,
-            onAccept: () => _respond(provider, p.id, 'ACCEPT'),
-            onReschedule: () => _showRescheduleDialog(provider, p.id),
-          ).animate().fadeIn(delay: Duration(milliseconds: index * 50));
-        },
-      ),
-    );
-  }
-
-  Future<void> _respond(AppointmentProposalProvider provider, String id, String action, {String? newDate}) async {
-    final ok = await provider.respondToProposal(id, action, newDate: newDate);
-    if (mounted) {
-      AppSnackbars.success(context, ok ? 'Proposition traitée' : 'Erreur');
-    }
-  }
-
-  void _showRescheduleDialog(AppointmentProposalProvider provider, String id) async {
-    DateTime? picked = await showDatePicker(
-      context: context,
-      initialDate: DateTime.now(),
-      firstDate: DateTime.now(),
-      lastDate: DateTime.now().add(const Duration(days: 365)),
-    );
-    if (picked == null || !mounted) return;
-    final time = await showTimePicker(context: context, initialTime: TimeOfDay.now());
-    if (time == null || !mounted) return;
-    final dt = DateTime(picked.year, picked.month, picked.day, time.hour, time.minute);
-    _respond(provider, id, 'RESCHEDULE', newDate: dt.toUtc().toIso8601String());
-  }
-}
-
-class _FilterBar extends StatelessWidget {
-  const _FilterBar({required this.provider});
-  final AppointmentProposalProvider provider;
-
-  @override
-  Widget build(BuildContext context) {
-    final filters = [('', 'Tous'), ('PENDING', 'En attente'), ('ACCEPTED', 'Acceptées'), ('RESCHEDULED', 'Reprogrammées'), ('REJECTED', 'Refusées')];
-    return SizedBox(
-      height: 50,
-      child: ListView(
-        scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.symmetric(horizontal: 16),
-        children: filters.map((f) {
-          final selected = provider.statusFilter == f.$1;
-          return Padding(
-            padding: const EdgeInsets.only(right: 8),
-            child: FilterChip(
-              label: Text(f.$2),
-              selected: selected,
-              onSelected: (_) => provider.setStatusFilter(f.$1),
-              selectedColor: AppColors.primary,
-              labelStyle: TextStyle(color: selected ? Colors.white : AppColors.textSecondary),
-            ),
+  Widget _buildBody(BuildContext context, AppointmentProposalProvider provider) {
+    switch (provider.listState) {
+      case ViewState.loading:
+        return const Padding(padding: EdgeInsets.all(16), child: ListSkeleton(itemCount: 6));
+      case ViewState.error:
+        return ErrorState.generic(
+          message: provider.listFailure?.message,
+          onRetry: () => provider.loadProposals(status: _statusFilter),
+        );
+      case ViewState.success:
+        if (provider.proposals.isEmpty) {
+          return EmptyState(
+            icon: Icons.pending_actions,
+            title: 'Aucune proposition',
+            description: 'Les clients n\'ont pas encore envoyé de demandes.',
           );
-        }).toList(),
-      ),
-    );
+        }
+        return RefreshIndicator(
+          onRefresh: () => provider.loadProposals(status: _statusFilter),
+          child: ListView.separated(
+            padding: const EdgeInsets.all(16),
+            itemCount: provider.proposals.length,
+            separatorBuilder: (_, __) => const SizedBox(height: 12),
+            itemBuilder: (context, index) => _buildProposalCard(context, provider.proposals[index], provider),
+          ),
+        );
+      case ViewState.initial:
+        return const SizedBox.shrink();
+    }
   }
-}
 
-class _ProposalCard extends StatelessWidget {
-  const _ProposalCard({required this.proposal, required this.onAccept, required this.onReschedule});
-  final AppointmentProposal proposal;
-  final VoidCallback onAccept;
-  final VoidCallback onReschedule;
+  Widget _buildProposalCard(
+      BuildContext context,
+      AppointmentProposalModel proposal,
+      AppointmentProposalProvider provider,
+      ) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+    final isPending = proposal.status == 'PENDING';
 
-  @override
-  Widget build(BuildContext context) {
-    final dt = proposal.dateTime;
     return Card(
       child: Padding(
-        padding: const EdgeInsets.all(14),
+        padding: const EdgeInsets.all(16),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Row(
               children: [
-                Icon(Icons.person, size: 16, color: AppColors.textSecondary),
-                const SizedBox(width: 4),
-                Text(proposal.client?.fullName ?? '—', style: AppTextStyles.bodyMedium),
-                const Spacer(),
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                  decoration: BoxDecoration(
-                    color: proposal.statusColor.withValues(alpha: 0.15),
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: Text(proposal.statusLabel, style: AppTextStyles.labelSmall.copyWith(color: proposal.statusColor)),
+                CircleAvatar(
+                  backgroundColor: colorScheme.primaryContainer,
+                  child: Icon(Icons.pets, color: colorScheme.onPrimaryContainer),
                 ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        proposal.animal?.name ?? 'Animal inconnu',
+                        style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.bold),
+                      ),
+                      Text(
+                        proposal.client?.displayName ?? 'Client inconnu',
+                        style: theme.textTheme.bodySmall?.copyWith(color: colorScheme.onSurfaceVariant),
+                      ),
+                    ],
+                  ),
+                ),
+                _buildStatusChip(proposal.status, theme),
               ],
             ),
+            const SizedBox(height: 12),
+            Text(proposal.motif, style: theme.textTheme.bodyMedium),
             const SizedBox(height: 8),
             Row(
               children: [
-                Icon(Icons.pets, size: 16, color: AppColors.textSecondary),
+                Icon(Icons.calendar_today, size: 16, color: colorScheme.onSurfaceVariant),
                 const SizedBox(width: 4),
-                Text(proposal.animal?.name ?? '—', style: AppTextStyles.bodyMedium),
-                const SizedBox(width: 12),
-                Icon(Icons.calendar_today, size: 16, color: AppColors.textSecondary),
-                const SizedBox(width: 4),
-                if (dt != null) Text(AppDateUtils.formatDateTime(dt), style: AppTextStyles.bodySmall),
+                Text('Proposé le : ${_dateFormatter.format(proposal.proposedDate)}', style: theme.textTheme.bodySmall),
               ],
             ),
-            const SizedBox(height: 8),
-            Text(proposal.motif, style: AppTextStyles.bodyMedium),
-            if (proposal.status == 'PENDING') ...[
+            if (isPending) ...[
+              const SizedBox(height: 16),
+              const Divider(),
               const SizedBox(height: 12),
               Row(
                 children: [
                   Expanded(
-                    child: ElevatedButton.icon(
-                      onPressed: onAccept,
-                      icon: const Icon(Icons.check, size: 18),
-                      label: const Text('Accepter'),
-                      style: ElevatedButton.styleFrom(backgroundColor: AppColors.statusActive),
+                    child: OutlinedButton.icon(
+                      onPressed: provider.isSubmitting ? null : () => _handleReject(context, proposal, provider),
+                      icon: const Icon(Icons.close, size: 18),
+                      label: const Text('Rejeter'),
                     ),
                   ),
-                  const SizedBox(width: 8),
+                  const SizedBox(width: 12),
                   Expanded(
-                    child: OutlinedButton.icon(
-                      onPressed: onReschedule,
-                      icon: const Icon(Icons.edit_calendar, size: 18),
-                      label: const Text('Reprogrammer'),
+                    child: FilledButton.icon(
+                      onPressed: provider.isSubmitting ? null : () => _handleAccept(context, proposal, provider),
+                      icon: const Icon(Icons.check, size: 18),
+                      label: const Text('Accepter'),
                     ),
                   ),
                 ],
@@ -199,5 +171,57 @@ class _ProposalCard extends StatelessWidget {
         ),
       ),
     );
+  }
+
+  Widget _buildStatusChip(String status, ThemeData theme) {
+    Color color;
+    switch (status) {
+      case 'PENDING': color = Colors.orange; break;
+      case 'ACCEPTED': color = Colors.green; break;
+      case 'RESCHEDULED': color = Colors.blue; break;
+      case 'REJECTED': color = Colors.red; break;
+      default: color = Colors.grey;
+    }
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+      decoration: BoxDecoration(color: color.withOpacity(0.1), borderRadius: BorderRadius.circular(8)),
+      child: Text(status, style: theme.textTheme.labelSmall?.copyWith(color: color, fontWeight: FontWeight.bold)),
+    );
+  }
+
+  Future<void> _handleAccept(
+      BuildContext context,
+      AppointmentProposalModel proposal,
+      AppointmentProposalProvider provider,
+      ) async {
+    final result = await provider.respondToProposal(
+      proposalId: proposal.id,
+      data: const ProposalResponseData(action: 'ACCEPT'),
+    );
+
+    if (!context.mounted) return;
+    if (result != null) {
+      AppSnackbars.success(context, 'Proposition acceptée. RDV créé automatiquement.');
+    } else if (provider.actionFailure != null) {
+      AppSnackbars.error(context, provider.actionFailure!.message);
+    }
+  }
+
+  Future<void> _handleReject(
+      BuildContext context,
+      AppointmentProposalModel proposal,
+      AppointmentProposalProvider provider,
+      ) async {
+    final result = await provider.respondToProposal(
+      proposalId: proposal.id,
+      data: const ProposalResponseData(action: 'REJECT'),
+    );
+
+    if (!context.mounted) return;
+    if (result != null) {
+      AppSnackbars.success(context, 'Proposition rejetée.');
+    } else if (provider.actionFailure != null) {
+      AppSnackbars.error(context, provider.actionFailure!.message);
+    }
   }
 }

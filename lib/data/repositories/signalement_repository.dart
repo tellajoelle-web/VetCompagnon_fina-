@@ -1,99 +1,172 @@
+/// Repository de gestion des signalements médicaux.
+library;
+
+import 'dart:io';
+
 import 'package:dio/dio.dart';
-import 'package:vetcompagnon/config/app_config.dart';
-import 'package:vetcompagnon/core/constants/api_endpoints.dart';
-import 'package:vetcompagnon/core/utils/result.dart';
-import 'package:vetcompagnon/data/models/signalement_model.dart';
 
+import '../../core/errors/exceptions.dart';
+import '../../core/errors/failures.dart';
+import '../../core/network/api_client.dart';
+import '../../core/utils/result.dart';
+import '../models/signalement_model.dart';
+
+/// Repository de gestion des signalements.
 class SignalementRepository {
-  final Dio _dio;
-  SignalementRepository(this._dio);
+  final ApiClient _apiClient;
 
-  String _url(String e) => '${AppConfig.baseUrl}${AppConfig.apiPrefix}$e';
-  String _id(String e, String id) => e.replaceAll('{id}', id);
+  SignalementRepository({required ApiClient apiClient}) : _apiClient = apiClient;
 
-  // GET /clinic/signalements?status= → List<SignalementModel>
-  Future<Result<List<SignalementModel>>> getSignalements({
+  // =========================================================================
+  // 🚨 Signalements Client
+  // =========================================================================
+
+  /// Envoie un signalement (CLIENT).
+  ///
+  /// [media] : liste de fichiers (max 5).
+  Future<Result<SignalementModel>> createSignalement({
+    required SignalementFormData data,
+    List<File>? media,
+  }) async {
+    try {
+      final formData = FormData.fromMap({
+        'animal_id': data.animalId,
+        'description': data.description,
+        'urgency': data.urgency,
+        if (media != null && media.isNotEmpty)
+          'media': await Future.wait(
+            media.map(
+                  (file) => MultipartFile.fromFile(
+                file.path,
+                filename: file.uri.pathSegments.last,
+              ),
+            ),
+          ),
+      });
+
+      final response = await _apiClient.upload<Map<String, dynamic>>(
+        '/signalements',
+        formData: formData,
+      );
+
+      final responseData = response.data?['data'] as Map<String, dynamic>? ?? {};
+      final signalementData =
+          responseData['signalement'] as Map<String, dynamic>? ?? {};
+      return Result.success(SignalementModel.fromJson(signalementData));
+    } on DioException catch (e) {
+      return Result.error(_mapDioError(e));
+    } catch (e) {
+      return Result.error(_mapGenericError(e));
+    }
+  }
+
+  /// Liste mes signalements (CLIENT).
+  Future<Result<List<SignalementModel>>> listMySignalements() async {
+    try {
+      final response = await _apiClient.get<Map<String, dynamic>>(
+        '/signalements',
+      );
+
+      final data = response.data?['data'] as Map<String, dynamic>? ?? {};
+      final signalements = (data['signalements'] as List<dynamic>?)
+          ?.map(
+            (e) => SignalementModel.fromJson(e as Map<String, dynamic>),
+      )
+          .toList() ??
+          [];
+
+      return Result.success(signalements);
+    } on DioException catch (e) {
+      return Result.error(_mapDioError(e));
+    } catch (e) {
+      return Result.error(_mapGenericError(e));
+    }
+  }
+
+  // =========================================================================
+  // 🚨 Signalements Clinique (VET/SUPERVISOR)
+  // =========================================================================
+
+  /// Liste les signalements reçus (VET/SUPERVISOR).
+  Future<Result<List<SignalementModel>>> listClinicSignalements({
     String? status,
   }) async {
     try {
-      final qp = <String, dynamic>{};
-      if (status != null && status.isNotEmpty) qp['status'] = status;
-      final res = await _dio.get(
-        _url(ApiEndpoints.clinicSignalements),
-        queryParameters: qp.isNotEmpty ? qp : null,
+      final response = await _apiClient.get<Map<String, dynamic>>(
+        '/clinic/signalements',
+        queryParameters: status != null ? {'status': status} : null,
       );
-      final data = res.data['data'];
-      final list = data is Map
-          ? (data['signalements'] as List? ?? [])
-          : (data as List? ?? []);
-      return Result.success(
-        list
-            .map((e) => SignalementModel.fromJson(e as Map<String, dynamic>))
-            .toList(),
-      );
+
+      final data = response.data?['data'] as Map<String, dynamic>? ?? {};
+      final signalements = (data['signalements'] as List<dynamic>?)
+          ?.map(
+            (e) => SignalementModel.fromJson(e as Map<String, dynamic>),
+      )
+          .toList() ??
+          [];
+
+      return Result.success(signalements);
     } on DioException catch (e) {
-      final msg = (e.response?.data is Map
-              ? e.response?.data['message']
-              : null) ??
-          e.message ??
-          'Erreur';
-      return Result.failure(
-        msg is String ? msg : msg.toString(),
-        e.response?.statusCode,
-      );
+      return Result.error(_mapDioError(e));
     } catch (e) {
-      return Result.failure('Erreur: $e');
+      return Result.error(_mapGenericError(e));
     }
   }
 
-  // GET /signalements/{id} → SignalementModel (parse data.signalement)
+  /// Détail d'un signalement.
   Future<Result<SignalementModel>> getSignalement(String id) async {
     try {
-      final res = await _dio.get(
-        _url(_id(ApiEndpoints.signalementDetail, id)),
+      final response = await _apiClient.get<Map<String, dynamic>>(
+        '/signalements/$id',
       );
-      final data = res.data['data'];
-      final signalementJson = data is Map
-          ? (data['signalement'] as Map<String, dynamic>? ??
-              data as Map<String, dynamic>)
-          : (data as Map<String, dynamic>);
-      return Result.success(SignalementModel.fromJson(signalementJson));
+
+      final data = response.data?['data'] as Map<String, dynamic>? ?? {};
+      final signalementData =
+          data['signalement'] as Map<String, dynamic>? ?? {};
+      return Result.success(SignalementModel.fromJson(signalementData));
     } on DioException catch (e) {
-      final msg = (e.response?.data is Map
-              ? e.response?.data['message']
-              : null) ??
-          e.message ??
-          'Erreur';
-      return Result.failure(
-        msg is String ? msg : msg.toString(),
-        e.response?.statusCode,
-      );
+      return Result.error(_mapDioError(e));
     } catch (e) {
-      return Result.failure('Erreur: $e');
+      return Result.error(_mapGenericError(e));
     }
   }
 
-  // PATCH /clinic/signalements/{id}/status {status} → void
-  // status: IN_PROGRESS or RESOLVED
-  Future<Result<void>> updateStatus(String id, {required String status}) async {
+  /// Met à jour le statut d'un signalement (VET/SUPERVISOR).
+  ///
+  /// [status] : 'IN_PROGRESS' ou 'RESOLVED'.
+  Future<Result<void>> updateSignalementStatus({
+    required String id,
+    required String status,
+  }) async {
     try {
-      await _dio.patch(
-        _url(_id(ApiEndpoints.updateSignalementStatus, id)),
+      await _apiClient.patch(
+        '/clinic/signalements/$id/status',
         data: {'status': status},
       );
-      return Result.success(null);
+      return const Result.success(null);
     } on DioException catch (e) {
-      final msg = (e.response?.data is Map
-              ? e.response?.data['message']
-              : null) ??
-          e.message ??
-          'Erreur';
-      return Result.failure(
-        msg is String ? msg : msg.toString(),
-        e.response?.statusCode,
-      );
+      return Result.error(_mapDioError(e));
     } catch (e) {
-      return Result.failure('Erreur: $e');
+      return Result.error(_mapGenericError(e));
     }
   }
+
+  // =========================================================================
+  // 🛠️ Helpers
+  // =========================================================================
+
+  Failure _mapDioError(DioException e) {
+    final error = e.error;
+    if (error is ValidationException) {
+      return ValidationFailure(message: error.message, errors: error.errors);
+    }
+    if (error is NotFoundException) return const NotFoundFailure();
+    if (error is ForbiddenException) return const ForbiddenFailure();
+    if (error is ServerException) {
+      return ServerFailure(message: error.message, statusCode: error.statusCode);
+    }
+    return ServerFailure(message: e.message ?? 'Erreur inconnue');
+  }
+
+  Failure _mapGenericError(Object e) => ServerFailure(message: e.toString());
 }

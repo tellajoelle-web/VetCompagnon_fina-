@@ -1,113 +1,227 @@
-import 'package:flutter/material.dart';
-import 'package:vetcompagnon/core/theme/app_colors.dart';
-import 'package:vetcompagnon/core/theme/app_text_styles.dart';
+/// Champ de texte réutilisable avec validation Material 3.
+///
+/// Fonctionnalités :
+/// - Validation intégrée
+/// - Icône de préfixe/suffixe
+/// - Bouton de visibilité pour mot de passe
+/// - États : normal, erreur, désactivé
+/// - Labels et hints personnalisables
+library;
 
+import 'package:flutter/material.dart';
+
+/// Champ de texte réutilisable.
 class AppTextField extends StatelessWidget {
+  final TextEditingController? controller;
   final String? label;
   final String? hint;
-  final TextEditingController? controller;
-  final bool obscureText;
+  final String? helperText;
+  final String? errorText;
+  final IconData? prefixIcon;
+  final IconData? suffixIcon;
+  final VoidCallback? onSuffixIconTap;
   final TextInputType? keyboardType;
   final TextInputAction? textInputAction;
-  final String? Function(String?)? validator;
-  final Widget? prefixIcon;
-  final Widget? suffixIcon;
-  final bool enabled;
-  final int maxLines;
+  final bool obscureText;
   final bool readOnly;
-  final VoidCallback? onTap;
+  final bool enabled;
+  final bool required;
+  final int maxLines;
+  final int? maxLength;
+  final ValueChanged<String>? onChanged;
+  final ValueChanged<String>? onSubmitted;
+  final FormFieldValidator<String>? validator;
+  final FocusNode? focusNode;
+  final EdgeInsets? contentPadding;
+  final Widget? suffix;
 
   const AppTextField({
     super.key,
+    this.controller,
     this.label,
     this.hint,
-    this.controller,
-    this.obscureText = false,
-    this.keyboardType,
-    this.textInputAction,
-    this.validator,
+    this.helperText,
+    this.errorText,
     this.prefixIcon,
     this.suffixIcon,
-    this.enabled = true,
-    this.maxLines = 1,
+    this.onSuffixIconTap,
+    this.keyboardType,
+    this.textInputAction,
+    this.obscureText = false,
     this.readOnly = false,
-    this.onTap,
+    this.enabled = true,
+    this.required = false,
+    this.maxLines = 1,
+    this.maxLength,
+    this.onChanged,
+    this.onSubmitted,
+    this.validator,
+    this.focusNode,
+    this.contentPadding,
+    this.suffix,
   });
+
+  /// Champ email.
+  static AppTextField email({
+    Key? key,
+    TextEditingController? controller,
+    String? label,
+    String? hint,
+    FormFieldValidator<String>? validator,
+  }) {
+    return AppTextField(
+      key: key,
+      controller: controller,
+      label: label ?? 'Email',
+      hint: hint ?? 'exemple@email.com',
+      prefixIcon: Icons.email_outlined,
+      keyboardType: TextInputType.emailAddress,
+      textInputAction: TextInputAction.next,
+      required: true,
+      validator: validator ??
+              (value) {
+            if (value == null || value.isEmpty) {
+              return 'L\'email est requis';
+            }
+            if (!RegExp(r'^[\w-\.]+@([\w-]+\.)+[\w-]{2,4}$').hasMatch(value)) {
+              return 'Format d\'email invalide';
+            }
+            return null;
+          },
+    );
+  }
+
+  /// Champ mot de passe avec toggle de visibilité.
+  ///
+  /// ✅ Retourne un Widget (pas un AppTextField) car il utilise
+  /// un StatefulWidget interne pour gérer le toggle.
+  static Widget password({
+    Key? key,
+    TextEditingController? controller,
+    String? label,
+    String? hint,
+    FormFieldValidator<String>? validator,
+  }) {
+    return _AppPasswordField(
+      key: key,
+      controller: controller,
+      label: label,
+      hint: hint,
+      validator: validator,
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
-    return TextFormField(
-      controller: controller,
-      obscureText: obscureText,
-      keyboardType: keyboardType,
-      textInputAction: textInputAction,
-      validator: validator,
-      enabled: enabled,
-      maxLines: obscureText ? 1 : maxLines,
-      readOnly: readOnly,
-      onTap: onTap,
-      style: AppTextStyles.bodyMedium.copyWith(
-        color: enabled ? AppColors.textPrimary : AppColors.textSecondary,
-      ),
-      decoration: InputDecoration(
-        labelText: label,
-        hintText: hint,
-        hintStyle: AppTextStyles.bodyMedium.copyWith(
-          color: AppColors.textSecondary,
-        ),
-        labelStyle: AppTextStyles.bodyMedium.copyWith(
-          color: AppColors.textSecondary,
-        ),
-        prefixIcon: prefixIcon,
-        suffixIcon: suffixIcon,
-        filled: true,
-        fillColor: enabled ? AppColors.surface : AppColors.background,
-        border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(12),
-          borderSide: BorderSide(
-            color: AppColors.outlineVariant,
-            width: 1.5,
+    final theme = Theme.of(context);
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (label != null)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: RichText(
+              text: TextSpan(
+                style: theme.textTheme.labelLarge?.copyWith(
+                  color: theme.colorScheme.onSurface,
+                ),
+                children: [
+                  TextSpan(text: label),
+                  if (required)
+                    TextSpan(
+                      text: ' *',
+                      style: TextStyle(color: theme.colorScheme.error),
+                    ),
+                ],
+              ),
+            ),
+          ),
+        TextFormField(
+          controller: controller,
+          obscureText: obscureText,
+          readOnly: readOnly,
+          enabled: enabled,
+          maxLines: obscureText ? 1 : maxLines,
+          maxLength: maxLength,
+          keyboardType: keyboardType,
+          textInputAction: textInputAction,
+          focusNode: focusNode,
+          onChanged: onChanged,
+          onFieldSubmitted: onSubmitted,
+          validator: validator,
+          style: theme.textTheme.bodyLarge,
+          decoration: InputDecoration(
+            hintText: hint,
+            helperText: helperText,
+            errorText: errorText,
+            prefixIcon: prefixIcon != null ? Icon(prefixIcon) : null,
+            suffixIcon: suffix ??
+                (suffixIcon != null
+                    ? GestureDetector(
+                  onTap: onSuffixIconTap,
+                  child: Icon(suffixIcon),
+                )
+                    : null),
+            contentPadding:
+            contentPadding ?? const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
           ),
         ),
-        enabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(12),
-          borderSide: BorderSide(
-            color: AppColors.outlineVariant,
-            width: 1.5,
-          ),
+      ],
+    );
+  }
+}
+
+/// Champ mot de passe avec toggle de visibilité (StatefulWidget).
+class _AppPasswordField extends StatefulWidget {
+  final TextEditingController? controller;
+  final String? label;
+  final String? hint;
+  final FormFieldValidator<String>? validator;
+
+  const _AppPasswordField({
+    super.key,
+    this.controller,
+    this.label,
+    this.hint,
+    this.validator,
+  });
+
+  @override
+  State<_AppPasswordField> createState() => _AppPasswordFieldState();
+}
+
+class _AppPasswordFieldState extends State<_AppPasswordField> {
+  bool _obscureText = true;
+
+  @override
+  Widget build(BuildContext context) {
+    return AppTextField(
+      controller: widget.controller,
+      label: widget.label ?? 'Mot de passe',
+      hint: widget.hint ?? '••••••••',
+      prefixIcon: Icons.lock_outline,
+      obscureText: _obscureText,
+      textInputAction: TextInputAction.done,
+      required: true,
+      validator: widget.validator ??
+              (value) {
+            if (value == null || value.isEmpty) {
+              return 'Le mot de passe est requis';
+            }
+            if (value.length < 6) {
+              return 'Minimum 6 caractères';
+            }
+            return null;
+          },
+      suffix: IconButton(
+        icon: Icon(
+          _obscureText
+              ? Icons.visibility_off_outlined
+              : Icons.visibility_outlined,
         ),
-        focusedBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(12),
-          borderSide: BorderSide(
-            color: AppColors.primary,
-            width: 1.5,
-          ),
-        ),
-        errorBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(12),
-          borderSide: const BorderSide(
-            color: Colors.red,
-            width: 1.5,
-          ),
-        ),
-        focusedErrorBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(12),
-          borderSide: const BorderSide(
-            color: Colors.red,
-            width: 1.5,
-          ),
-        ),
-        disabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(12),
-          borderSide: BorderSide(
-            color: AppColors.outlineVariant.withOpacity(0.5),
-            width: 1.5,
-          ),
-        ),
-        contentPadding: const EdgeInsets.symmetric(
-          horizontal: 16,
-          vertical: 16,
-        ),
+        onPressed: () => setState(() => _obscureText = !_obscureText),
       ),
     );
   }

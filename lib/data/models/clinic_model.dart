@@ -1,18 +1,41 @@
-class ClinicModel {
-  final int id;
+/// Modèle de clinique vétérinaire.
+library;
+
+import 'package:equatable/equatable.dart';
+
+/// Statut de la clinique.
+enum ClinicStatus {
+  active('ACTIVE'),
+  suspended('SUSPENDED'),
+  pending('PENDING');
+
+  final String value;
+  const ClinicStatus(this.value);
+
+  static ClinicStatus fromString(String? value) {
+    return ClinicStatus.values.firstWhere(
+          (status) => status.value == value?.toUpperCase(),
+      orElse: () => ClinicStatus.active,
+    );
+  }
+}
+
+/// Modèle de clinique.
+class ClinicModel extends Equatable {
+  final String id;
   final String name;
   final String? address;
   final String? country;
   final String? phone;
   final double? gpsLat;
   final double? gpsLng;
-  final List<String> openingHours;
+  final List<String>? openingHours;
   final String? referralCode;
   final String? status;
-  final DateTime? updatedAt;
   final DateTime? createdAt;
+  final DateTime? updatedAt;
 
-  ClinicModel({
+  const ClinicModel({
     required this.id,
     required this.name,
     this.address,
@@ -20,38 +43,33 @@ class ClinicModel {
     this.phone,
     this.gpsLat,
     this.gpsLng,
-    this.openingHours = const [],
+    this.openingHours,
     this.referralCode,
     this.status,
-    this.updatedAt,
     this.createdAt,
+    this.updatedAt,
   });
 
   factory ClinicModel.fromJson(Map<String, dynamic> json) {
     return ClinicModel(
-      id: json['id'] as int,
-      name: json['name'] as String? ?? '',
+      id: json['id'] as String,
+      name: json['name'] as String,
       address: json['address'] as String?,
       country: json['country'] as String?,
       phone: json['phone'] as String?,
-      gpsLat: (json['gps_lat'] ?? json['gpsLat']) as double?,
-      gpsLng: (json['gps_lng'] ?? json['gpsLng']) as double?,
-      openingHours: (json['opening_hours'] as List<dynamic>? ?? json['openingHours'] as List<dynamic>?)
-              ?.map((e) => e.toString())
-              .toList() ??
-          [],
-      referralCode: json['referral_code'] as String? ?? json['referralCode'] as String?,
+      gpsLat: (json['gps_lat'] as num?)?.toDouble(),
+      gpsLng: (json['gps_lng'] as num?)?.toDouble(),
+      openingHours: (json['opening_hours'] as List<dynamic>?)
+          ?.map((e) => e as String)
+          .toList(),
+      referralCode: json['referral_code'] as String?,
       status: json['status'] as String?,
-      updatedAt: json['updated_at'] != null
-          ? DateTime.parse(json['updated_at'] as String)
-          : (json['updatedAt'] != null
-              ? DateTime.parse(json['updatedAt'] as String)
-              : null),
       createdAt: json['created_at'] != null
-          ? DateTime.parse(json['created_at'] as String)
-          : (json['createdAt'] != null
-              ? DateTime.parse(json['createdAt'] as String)
-              : null),
+          ? DateTime.tryParse(json['created_at'] as String)
+          : null,
+      updatedAt: json['updated_at'] != null
+          ? DateTime.tryParse(json['updated_at'] as String)
+          : null,
     );
   }
 
@@ -64,22 +82,57 @@ class ClinicModel {
       if (phone != null) 'phone': phone,
       if (gpsLat != null) 'gps_lat': gpsLat,
       if (gpsLng != null) 'gps_lng': gpsLng,
-      'opening_hours': openingHours,
+      if (openingHours != null) 'opening_hours': openingHours,
       if (referralCode != null) 'referral_code': referralCode,
       if (status != null) 'status': status,
-      if (updatedAt != null) 'updated_at': updatedAt!.toIso8601String(),
       if (createdAt != null) 'created_at': createdAt!.toIso8601String(),
+      if (updatedAt != null) 'updated_at': updatedAt!.toIso8601String(),
     };
   }
 
-  @override
-  String toString() => 'ClinicModel(id: $id, name: $name)';
+  ClinicModel copyWith({
+    String? id,
+    String? name,
+    String? address,
+    String? country,
+    String? phone,
+    double? gpsLat,
+    double? gpsLng,
+    List<String>? openingHours,
+    String? referralCode,
+    String? status,
+    DateTime? createdAt,
+    DateTime? updatedAt,
+  }) {
+    return ClinicModel(
+      id: id ?? this.id,
+      name: name ?? this.name,
+      address: address ?? this.address,
+      country: country ?? this.country,
+      phone: phone ?? this.phone,
+      gpsLat: gpsLat ?? this.gpsLat,
+      gpsLng: gpsLng ?? this.gpsLng,
+      openingHours: openingHours ?? this.openingHours,
+      referralCode: referralCode ?? this.referralCode,
+      status: status ?? this.status,
+      createdAt: createdAt ?? this.createdAt,
+      updatedAt: updatedAt ?? this.updatedAt,
+    );
+  }
 
   @override
-  bool operator ==(Object other) =>
-      identical(this, other) ||
-      other is ClinicModel && runtimeType == other.runtimeType && id == other.id;
-
-  @override
-  int get hashCode => id.hashCode;
+  List<Object?> get props => [
+    id,
+    name,
+    address,
+    country,
+    phone,
+    gpsLat,
+    gpsLng,
+    openingHours,
+    referralCode,
+    status,
+    createdAt,
+    updatedAt,
+  ];
 }

@@ -1,106 +1,208 @@
-import 'package:flutter/foundation.dart';
-import 'package:vetcompagnon/core/utils/result.dart';
-import 'package:vetcompagnon/data/models/staff_model.dart';
-import 'package:vetcompagnon/data/repositories/staff_repository.dart';
+/// Provider de gestion du staff clinique.
+///
+/// Gère :
+/// - Liste du staff
+/// - Invitation (VET)
+/// - Révocation / Réactivation
+/// - Clients fictifs
+library;
 
+import 'package:flutter/foundation.dart';
+
+import '../core/errors/failures.dart';
+import '../core/utils/result.dart';
+import '../data/models/staff_model.dart';
+import '../data/models/user_model.dart';
+import '../data/repositories/staff_repository.dart';
+
+enum ViewState { initial, loading, success, error }
+
+/// Provider de gestion du staff.
 class StaffProvider extends ChangeNotifier {
-  final StaffRepository _repo;
-  StaffProvider(this._repo);
+  final StaffRepository _repository;
+
+  StaffProvider({required StaffRepository repository}) : _repository = repository;
+
+  // =========================================================================
+  // État — Liste
+  // =========================================================================
+
+  ViewState _listState = ViewState.initial;
+  ViewState get listState => _listState;
 
   List<StaffModel> _staff = [];
-  bool _isLoading = false;
-  String? _error;
-  String _statusFilter = 'all';
-
   List<StaffModel> get staff => _staff;
-  bool get isLoading => _isLoading;
-  String? get error => _error;
-  String get statusFilter => _statusFilter;
 
-  Future<void> loadStaff() async {
-    if (_isLoading) return;
-    _isLoading = true;
-    _error = null;
+  Failure? _listFailure;
+  Failure? get listFailure => _listFailure;
+
+  // =========================================================================
+  // État — Actions
+  // =========================================================================
+
+  bool _isSubmitting = false;
+  bool get isSubmitting => _isSubmitting;
+
+  Failure? _actionFailure;
+  Failure? get actionFailure => _actionFailure;
+
+  // =========================================================================
+  // Liste
+  // =========================================================================
+
+  Future<void> loadStaff({String? status}) async {
+    _listState = ViewState.loading;
+    _listFailure = null;
     notifyListeners();
 
-    try {
-      final result = await _repo.getStaff(
-        status: _statusFilter != 'all' ? _statusFilter : null,
-      );
-      switch (result) {
-        case Success(:final data):
-          _staff = data;
-          _error = null;
-        case Failure(:final message):
-          _error = message;
-      }
-    } catch (e) {
-      _error = e.toString();
-    } finally {
-      _isLoading = false;
-      notifyListeners();
-    }
-  }
+    final result = await _repository.listStaff(status: status);
 
-  void setStatusFilter(String s) {
-    _statusFilter = s;
+    await result.fold(
+      onSuccess: (list) {
+        _staff = list;
+        _listState = ViewState.success;
+      },
+      onError: (failure) {
+        _listFailure = failure;
+        _listState = ViewState.error;
+      },
+    );
+
     notifyListeners();
-    loadStaff();
   }
 
-  Future<bool> inviteStaff({
+  // =========================================================================
+  // Inviter
+  // =========================================================================
+
+  Future<StaffModel?> inviteStaff(StaffInviteData data) async {
+    _isSubmitting = true;
+    _actionFailure = null;
+    notifyListeners();
+
+    StaffModel? invited;
+    final result = await _repository.inviteStaff(data);
+
+    await result.fold(
+      onSuccess: (staff) {
+        invited = staff;
+        _staff = [staff, ..._staff];
+      },
+      onError: (failure) {
+        _actionFailure = failure;
+      },
+    );
+
+    _isSubmitting = false;
+    notifyListeners();
+    return invited;
+  }
+
+  // =========================================================================
+  // Révoquer
+  // =========================================================================
+
+  Future<bool> revokeStaff(String staffId) async {
+    _isSubmitting = true;
+    _actionFailure = null;
+    notifyListeners();
+
+    final result = await _repository.revokeStaff(staffId);
+
+    bool success = false;
+    await result.fold(
+      onSuccess: (_) {
+        final index = _staff.indexWhere((s) => s.id == staffId);
+        if (index != -1) {
+          _staff[index] = _staff[index].copyWith(
+            status: 'SUSPENDED',
+            deletedAt: DateTime.now(),
+          );
+        }
+        success = true;
+      },
+      onError: (failure) {
+        _actionFailure = failure;
+      },
+    );
+
+    _isSubmitting = false;
+    notifyListeners();
+    return success;
+  }
+
+  // =========================================================================
+  // Réactiver
+  // =========================================================================
+
+  Future<bool> reactivateStaff(String staffId) async {
+    _isSubmitting = true;
+    _actionFailure = null;
+    notifyListeners();
+
+    final result = await _repository.reactivateStaff(staffId);
+
+    bool success = false;
+    await result.fold(
+      onSuccess: (staff) {
+        final index = _staff.indexWhere((s) => s.id == staffId);
+        if (index != -1) {
+          _staff[index] = staff;
+        }
+        success = true;
+      },
+      onError: (failure) {
+        _actionFailure = failure;
+      },
+    );
+
+    _isSubmitting = false;
+    notifyListeners();
+    return success;
+  }
+
+  // =========================================================================
+  // Clients fictifs
+  // =========================================================================
+
+  Future<UserModel?> createFictiveClient({
     required String firstName,
     required String lastName,
     required String email,
     String? phone,
-    required String role,
   }) async {
-    final result = await _repo.inviteStaff(
+    _isSubmitting = true;
+    _actionFailure = null;
+    notifyListeners();
+
+    UserModel? created;
+    final result = await _repository.createFictiveClient(
       firstName: firstName,
       lastName: lastName,
       email: email,
       phone: phone,
-      role: role,
     );
-    switch (result) {
-      case Success():
-        await loadStaff();
-        return true;
-      case Failure(:final message):
-        _error = message;
-        notifyListeners();
-        return false;
-    }
+
+    await result.fold(
+      onSuccess: (user) {
+        created = user;
+      },
+      onError: (failure) {
+        _actionFailure = failure;
+      },
+    );
+
+    _isSubmitting = false;
+    notifyListeners();
+    return created;
   }
 
-  Future<bool> revokeStaff(String id) async {
-    final result = await _repo.revokeStaff(id);
-    switch (result) {
-      case Success():
-        await loadStaff();
-        return true;
-      case Failure(:final message):
-        _error = message;
-        notifyListeners();
-        return false;
-    }
-  }
+  // =========================================================================
+  // Helpers
+  // =========================================================================
 
-  Future<bool> reactivateStaff(String id) async {
-    final result = await _repo.reactivateStaff(id);
-    switch (result) {
-      case Success():
-        await loadStaff();
-        return true;
-      case Failure(:final message):
-        _error = message;
-        notifyListeners();
-        return false;
-    }
-  }
-
-  void clearError() {
-    _error = null;
+  void clearActionFailure() {
+    _actionFailure = null;
     notifyListeners();
   }
 }

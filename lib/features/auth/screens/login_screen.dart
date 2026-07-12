@@ -1,19 +1,27 @@
-import 'package:flutter/material.dart';
-import 'package:provider/provider.dart';
-import 'package:vetcompagnon/providers/auth_provider.dart';
-import 'package:vetcompagnon/features/auth/screens/forgot_password_screen.dart';
-import 'package:vetcompagnon/features/auth/screens/register_screen.dart';
-import 'package:vetcompagnon/features/dashboard/screens/dashboard_screen.dart';
-import 'package:vetcompagnon/shared/feedback/snackbars.dart';
-import 'package:vetcompagnon/core/theme/app_colors.dart';
-import 'package:vetcompagnon/core/theme/app_text_styles.dart';
-import 'package:vetcompagnon/shared/widgets/app_button.dart';
-import 'package:vetcompagnon/shared/widgets/app_text_field.dart';
+/// Écran de connexion — Email/Password + Google OAuth.
+///
+/// Fonctionnalités :
+/// - Validation email/password
+/// - Toggle visibilité mot de passe
+/// - Connexion Google
+/// - Lien vers register / forgot password
+/// - Gestion des états (loading, error)
+library;
 
+import 'package:flutter/material.dart';
+import 'package:go_router/go_router.dart';
+import 'package:provider/provider.dart';
+
+import '../../../config/app_routes.dart';
+import '../../../core/theme/app_colors.dart';
+import '../../../providers/auth_provider.dart';
+import '../../../shared/feedback/snackbars.dart';
+import '../../../shared/widgets/app_button.dart';
+import '../../../shared/widgets/app_text_field.dart';
+
+/// Écran de connexion.
 class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key});
-
-  static const String routeName = '/login';
 
   @override
   State<LoginScreen> createState() => _LoginScreenState();
@@ -24,7 +32,6 @@ class _LoginScreenState extends State<LoginScreen> {
   final _emailController = TextEditingController();
   final _passwordController = TextEditingController();
   bool _obscurePassword = true;
-  bool _isLoading = false;
 
   @override
   void dispose() {
@@ -33,188 +40,228 @@ class _LoginScreenState extends State<LoginScreen> {
     super.dispose();
   }
 
-  Future<void> _login() async {
+  Future<void> _handleLogin() async {
     if (!_formKey.currentState!.validate()) return;
 
-    setState(() => _isLoading = true);
+    final authProvider = context.read<AuthProvider>();
+    authProvider.clearFailure();
 
-    try {
-      final authProvider = context.read<AuthProvider>();
-      await authProvider.login(
-        email: _emailController.text.trim(),
-        password: _passwordController.text,
-      );
+    await authProvider.login(
+      email: _emailController.text.trim(),
+      password: _passwordController.text,
+    );
 
-      if (!mounted) return;
+    if (!mounted) return;
 
-      // La navigation est gérée automatiquement par le GoRouter
-      // (refreshListenable sur AuthProvider + redirect).
-      if (authProvider.errorMessage != null) {
-        AppSnackbars.error(context, authProvider.errorMessage!);
-      } else if (authProvider.isAuthenticated) {
-        AppSnackbars.success(context, 'Connexion réussie');
-      }
-    } catch (e) {
-      if (!mounted) return;
-      AppSnackbars.error(context, e.toString());
-    } finally {
-      if (mounted) setState(() => _isLoading = false);
+    if (authProvider.failure != null) {
+      AppSnackbars.error(context, authProvider.failure!.message);
     }
+  }
+
+  Future<void> _handleGoogleLogin() async {
+    // TODO: Implémenter Google Sign-In
+    AppSnackbars.info(context, 'Connexion Google bientôt disponible');
   }
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+    final authProvider = context.watch<AuthProvider>();
+
     return Scaffold(
-      backgroundColor: AppColors.background,
       body: SafeArea(
         child: Center(
           child: SingleChildScrollView(
-            padding: const EdgeInsets.symmetric(horizontal: 24),
+            padding: const EdgeInsets.all(24),
             child: Form(
               key: _formKey,
               child: Column(
                 mainAxisAlignment: MainAxisAlignment.center,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  // App Logo
+                  // Logo
                   Container(
-                    width: 80,
-                    height: 80,
+                    width: 100,
+                    height: 100,
                     decoration: BoxDecoration(
-                      color: AppColors.primary.withOpacity(0.1),
-                      borderRadius: BorderRadius.circular(20),
+                      color: colorScheme.primaryContainer,
+                      shape: BoxShape.circle,
                     ),
                     child: Icon(
-                      Icons.pets_rounded,
-                      size: 44,
-                      color: AppColors.primary,
+                      Icons.pets,
+                      size: 64,
+                      color: colorScheme.onPrimaryContainer,
                     ),
                   ),
-                  const SizedBox(height: 16),
+                  const SizedBox(height: 24),
+
+                  // Titre
                   Text(
-                    'VetCompagnon',
-                    style: AppTextStyles.headlineLarge.copyWith(
-                      color: AppColors.primary,
-                      fontWeight: FontWeight.w700,
+                    'Bienvenue !',
+                    style: theme.textTheme.headlineMedium?.copyWith(
+                      fontWeight: FontWeight.bold,
                     ),
+                    textAlign: TextAlign.center,
                   ),
-                  const SizedBox(height: 4),
+                  const SizedBox(height: 8),
+
+                  // Sous-titre
                   Text(
                     'Connectez-vous à votre compte',
-                    style: AppTextStyles.bodyMedium.copyWith(
-                      color: AppColors.textSecondary,
+                    style: theme.textTheme.bodyLarge?.copyWith(
+                      color: colorScheme.onSurfaceVariant,
                     ),
+                    textAlign: TextAlign.center,
                   ),
-                  const SizedBox(height: 32),
+                  const SizedBox(height: 40),
 
-                  // Email field
-                  AppTextField(
-                    label: 'Email',
-                    hint: 'exemple@email.com',
+                  // Email
+                  TextFormField(
                     controller: _emailController,
                     keyboardType: TextInputType.emailAddress,
                     textInputAction: TextInputAction.next,
-                    prefixIcon: Icon(
-                      Icons.email_outlined,
-                      color: AppColors.textSecondary,
+                    decoration: InputDecoration(
+                      labelText: 'Email',
+                      hintText: 'exemple@email.com',
+                      prefixIcon: const Icon(Icons.email_outlined),
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(12),
+                      ),
                     ),
                     validator: (value) {
-                      if (value == null || value.trim().isEmpty) {
+                      if (value == null || value.isEmpty) {
                         return 'L\'email est requis';
                       }
-                      if (!value.contains('@')) {
-                        return 'Veuillez entrer un email valide';
+                      if (!RegExp(r'^[\w-\.]+@([\w-]+\.)+[\w-]{2,4}$')
+                          .hasMatch(value)) {
+                        return 'Format d\'email invalide';
                       }
                       return null;
                     },
                   ),
                   const SizedBox(height: 16),
 
-                  // Password field
-                  AppTextField(
-                    label: 'Mot de passe',
-                    hint: 'Votre mot de passe',
+                  // Password
+                  TextFormField(
                     controller: _passwordController,
                     obscureText: _obscurePassword,
                     textInputAction: TextInputAction.done,
-                    prefixIcon: Icon(
-                      Icons.lock_outlined,
-                      color: AppColors.textSecondary,
-                    ),
-                    suffixIcon: IconButton(
-                      icon: Icon(
-                        _obscurePassword
-                            ? Icons.visibility_off_outlined
-                            : Icons.visibility_outlined,
-                        color: AppColors.textSecondary,
+                    onFieldSubmitted: (_) => _handleLogin(),
+                    decoration: InputDecoration(
+                      labelText: 'Mot de passe',
+                      hintText: '••••••••',
+                      prefixIcon: const Icon(Icons.lock_outline),
+                      suffixIcon: IconButton(
+                        icon: Icon(
+                          _obscurePassword
+                              ? Icons.visibility_off_outlined
+                              : Icons.visibility_outlined,
+                        ),
+                        onPressed: () {
+                          setState(() {
+                            _obscurePassword = !_obscurePassword;
+                          });
+                        },
                       ),
-                      onPressed: () {
-                        setState(() {
-                          _obscurePassword = !_obscurePassword;
-                        });
-                      },
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(12),
+                      ),
                     ),
                     validator: (value) {
                       if (value == null || value.isEmpty) {
                         return 'Le mot de passe est requis';
                       }
-                      if (value.length < 8) {
-                        return 'Le mot de passe doit contenir au moins 8 caractères';
+                      if (value.length < 6) {
+                        return 'Minimum 6 caractères';
                       }
                       return null;
                     },
                   ),
+                  const SizedBox(height: 8),
 
                   // Forgot password
                   Align(
                     alignment: Alignment.centerRight,
                     child: TextButton(
-                      onPressed: () {
-                        Navigator.of(context).pushNamed(
-                          ForgotPasswordScreen.routeName,
-                        );
-                      },
-                      child: Text(
-                        'Mot de passe oublié ?',
-                        style: AppTextStyles.bodySmall.copyWith(
-                          color: AppColors.primary,
-                          fontWeight: FontWeight.w600,
+                      onPressed: () => context.push(AppRoutes.forgotPassword),
+                      child: const Text('Mot de passe oublié ?'),
+                    ),
+                  ),
+                  const SizedBox(height: 24),
+
+                  // Login button
+                  FilledButton(
+                    onPressed: authProvider.isLoading ? null : _handleLogin,
+                    style: FilledButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(vertical: 16),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                    ),
+                    child: authProvider.isLoading
+                        ? const SizedBox(
+                      width: 24,
+                      height: 24,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: Colors.white,
+                      ),
+                    )
+                        : const Text(
+                      'Se connecter',
+                      style: TextStyle(fontSize: 16),
+                    ),
+                  ),
+                  const SizedBox(height: 24),
+
+                  // Divider
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Divider(color: colorScheme.outline),
+                      ),
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 16),
+                        child: Text(
+                          'OU',
+                          style: theme.textTheme.bodyMedium?.copyWith(
+                            color: colorScheme.onSurfaceVariant,
+                          ),
                         ),
+                      ),
+                      Expanded(
+                        child: Divider(color: colorScheme.outline),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 24),
+
+                  // Google login
+                  OutlinedButton.icon(
+                    onPressed: authProvider.isLoading ? null : _handleGoogleLogin,
+                    icon: const Icon(Icons.g_mobiledata, size: 28),
+                    label: const Text('Continuer avec Google'),
+                    style: OutlinedButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(vertical: 16),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12),
                       ),
                     ),
                   ),
-                  const SizedBox(height: 8),
-
-                  // Login button
-                  AppButton(
-                    text: 'Se connecter',
-                    onPressed: _login,
-                    isLoading: _isLoading,
-                  ),
-                  const SizedBox(height: 24),
+                  const SizedBox(height: 32),
 
                   // Register link
                   Row(
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
                       Text(
-                        'Pas de compte ?',
-                        style: AppTextStyles.bodyMedium.copyWith(
-                          color: AppColors.textSecondary,
-                        ),
+                        'Pas encore de compte ? ',
+                        style: theme.textTheme.bodyMedium,
                       ),
                       TextButton(
-                        onPressed: () {
-                          Navigator.of(context).pushNamed(
-                            RegisterScreen.routeName,
-                          );
-                        },
-                        child: Text(
-                          'Créer un compte',
-                          style: AppTextStyles.bodyMedium.copyWith(
-                            color: AppColors.primary,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
+                        onPressed: () => context.push(AppRoutes.register),
+                        child: const Text('S\'inscrire'),
                       ),
                     ],
                   ),

@@ -1,19 +1,13 @@
-import 'package:flutter/material.dart';
-import 'package:cached_network_image/cached_network_image.dart';
-import 'package:provider/provider.dart';
-import 'package:go_router/go_router.dart';
+/// Écran Profil utilisateur.
+library;
 
-import 'package:vetcompagnon/config/app_config.dart';
-import 'package:vetcompagnon/core/theme/app_colors.dart';
-import 'package:vetcompagnon/core/theme/app_text_styles.dart';
-import 'package:vetcompagnon/core/utils/result.dart';
-import 'package:vetcompagnon/data/models/user_model.dart';
-import 'package:vetcompagnon/data/repositories/auth_repository.dart';
-import 'package:vetcompagnon/providers/auth_provider.dart';
-import 'package:vetcompagnon/services/auth_service.dart';
-import 'package:vetcompagnon/shared/feedback/snackbars.dart';
-import 'package:vetcompagnon/shared/widgets/app_button.dart';
-import 'package:vetcompagnon/shared/widgets/app_text_field.dart';
+import 'package:flutter/material.dart';
+import 'package:go_router/go_router.dart';
+import 'package:provider/provider.dart';
+
+import '../../../config/app_routes.dart';
+import '../../../providers/auth_provider.dart';
+import '../../../shared/feedback/snackbars.dart';
 
 class ProfileScreen extends StatefulWidget {
   const ProfileScreen({super.key});
@@ -23,41 +17,64 @@ class ProfileScreen extends StatefulWidget {
 }
 
 class _ProfileScreenState extends State<ProfileScreen> {
-  bool _loading = false;
+  late TextEditingController _firstNameController;
+  late TextEditingController _lastNameController;
+  late TextEditingController _phoneController;
+  bool _isEditing = false;
 
-  /// Resolves a possibly relative [photoUrl] to a fully qualified URL.
-  /// Returns `null` when the user has no photo.
-  String? _resolvePhotoUrl(String? photoUrl) {
-    if (photoUrl == null || photoUrl.isEmpty) return null;
-    if (photoUrl.startsWith('http')) return photoUrl;
-    final path =
-        photoUrl.startsWith('/') ? photoUrl.substring(1) : photoUrl;
-    return '${AppConfig.r2BaseUrl}/$path';
+  @override
+  void initState() {
+    super.initState();
+    final user = context.read<AuthProvider>().user;
+    _firstNameController = TextEditingController(text: user?.firstName ?? '');
+    _lastNameController = TextEditingController(text: user?.lastName ?? '');
+    _phoneController = TextEditingController(text: user?.phone ?? '');
   }
 
-  String _initials(UserModel user) {
-    final f = user.firstName.isNotEmpty ? user.firstName[0] : '';
-    final l = user.lastName.isNotEmpty ? user.lastName[0] : '';
-    final v = (f + l).toUpperCase();
-    return v.isEmpty ? '?' : v;
+  @override
+  void dispose() {
+    _firstNameController.dispose();
+    _lastNameController.dispose();
+    _phoneController.dispose();
+    super.dispose();
   }
 
-  String _roleLabel(String role) {
-    switch (role.toUpperCase()) {
-      case 'VET':
-        return 'Vétérinaire';
-      case 'SUPERVISOR':
-        return 'Superviseur';
-      case 'SELLER':
-        return 'Vendeur';
-      case 'SUPPLIER':
-        return 'Fournisseur';
-      case 'CLIENT':
-        return 'Client';
-      case 'SUPER_ADMIN':
-        return 'Super Admin';
-      default:
-        return role;
+  Future<void> _handleSave() async {
+    final auth = context.read<AuthProvider>();
+    final success = await auth.updateProfile(
+      firstName: _firstNameController.text.trim(),
+      lastName: _lastNameController.text.trim(),
+      phone: _phoneController.text.trim(),
+    );
+    if (!mounted) return;
+    if (success) {
+      AppSnackbars.success(context, 'Profil mis à jour');
+      setState(() => _isEditing = false);
+    } else if (auth.failure != null) {
+      AppSnackbars.error(context, auth.failure!.message);
+    }
+  }
+
+  Future<void> _handleLogout() async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Déconnexion'),
+        content: const Text('Êtes-vous sûr de vouloir vous déconnecter ?'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Annuler'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Déconnexion'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed == true && mounted) {
+      await context.read<AuthProvider>().logout();
     }
   }
 
@@ -65,113 +82,92 @@ class _ProfileScreenState extends State<ProfileScreen> {
   Widget build(BuildContext context) {
     final auth = context.watch<AuthProvider>();
     final user = auth.user;
+    final colorScheme = Theme.of(context).colorScheme;
+
+    if (user == null) {
+      return const Scaffold(body: Center(child: CircularProgressIndicator()));
+    }
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Mon Profil')),
-      body: user == null
-          ? const Center(child: CircularProgressIndicator.adaptive())
-          : SingleChildScrollView(
-              padding: const EdgeInsets.all(16),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  _buildHeader(user),
-                  const SizedBox(height: 16),
-                  _buildInfoCard(user),
-                  const SizedBox(height: 16),
-                  _buildActionsCard(user),
-                  const SizedBox(height: 24),
-                ],
-              ),
+      appBar: AppBar(
+        title: const Text('Mon Profil'),
+        actions: [
+          if (_isEditing)
+            IconButton(
+              icon: const Icon(Icons.check),
+              onPressed: _handleSave,
+            )
+          else
+            IconButton(
+              icon: const Icon(Icons.edit),
+              onPressed: () => setState(() => _isEditing = true),
             ),
-    );
-  }
-
-  // ---------------- Header ----------------
-  Widget _buildHeader(UserModel user) {
-    final url = _resolvePhotoUrl(user.photoUrl);
-    final initials = _initials(user);
-
-    final Widget avatar = url == null
-        ? CircleAvatar(
-            radius: 40,
-            backgroundColor: AppColors.primaryContainer,
-            child: Text(
-              initials,
-              style: AppTextStyles.headlineSmall.copyWith(
-                color: AppColors.primary,
-                fontWeight: FontWeight.w700,
-              ),
-            ),
-          )
-        : CachedNetworkImage(
-            imageUrl: url,
-            imageBuilder: (context, imageProvider) => CircleAvatar(
-              radius: 40,
-              backgroundColor: AppColors.primaryContainer,
-              backgroundImage: imageProvider,
-            ),
-            placeholder: (context, _) => const SizedBox(
-              width: 80,
-              height: 80,
-              child: Center(
-                child: SizedBox(
-                  width: 22,
-                  height: 22,
-                  child: CircularProgressIndicator(strokeWidth: 2),
-                ),
-              ),
-            ),
-            errorWidget: (context, _, __) => CircleAvatar(
-              radius: 40,
-              backgroundColor: AppColors.primaryContainer,
-              child: Text(
-                initials,
-                style: AppTextStyles.headlineSmall.copyWith(
-                  color: AppColors.primary,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-            ),
-          );
-
-    return Card(
-      shape:
-          RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-      child: Padding(
-        padding: const EdgeInsets.all(20),
+        ],
+      ),
+      body: SingleChildScrollView(
+        padding: const EdgeInsets.all(24),
         child: Column(
           children: [
-            avatar,
-            const SizedBox(height: 12),
-            Text(
-              user.displayName,
-              style: AppTextStyles.headlineSmall,
-              textAlign: TextAlign.center,
+            CircleAvatar(
+              radius: 60,
+              backgroundColor: colorScheme.primaryContainer,
+              child: user.photoUrl != null
+                  ? ClipOval(
+                child: Image.network(user.photoUrl!,
+                    width: 120, height: 120, fit: BoxFit.cover,
+                    errorBuilder: (_, __, ___) => Icon(Icons.person,
+                        size: 60, color: colorScheme.onPrimaryContainer)),
+              )
+                  : Icon(Icons.person,
+                  size: 60, color: colorScheme.onPrimaryContainer),
             ),
-            const SizedBox(height: 4),
-            Text(
-              user.email,
-              style: AppTextStyles.bodyMedium
-                  .copyWith(color: AppColors.textSecondary),
-              textAlign: TextAlign.center,
+            const SizedBox(height: 16),
+            Chip(
+              avatar: const Icon(Icons.badge, size: 18),
+              label: Text(user.role),
+              backgroundColor: colorScheme.primaryContainer,
             ),
-            const SizedBox(height: 12),
-            Container(
-              padding:
-                  const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-              decoration: BoxDecoration(
-                color: AppColors.primaryContainer,
-                borderRadius: BorderRadius.circular(20),
-              ),
-              child: Text(
-                user.role.toUpperCase(),
-                style: AppTextStyles.labelLarge.copyWith(
-                  color: AppColors.primary,
-                  fontWeight: FontWeight.w700,
-                  letterSpacing: 0.6,
+            const SizedBox(height: 32),
+            _buildCard(
+              context,
+              title: 'Informations personnelles',
+              children: [
+                _buildField(_firstNameController, 'Prénom', _isEditing),
+                const SizedBox(height: 12),
+                _buildField(_lastNameController, 'Nom', _isEditing),
+                const SizedBox(height: 12),
+                _buildField(_phoneController, 'Téléphone', _isEditing,
+                    keyboard: TextInputType.phone),
+                const SizedBox(height: 12),
+                _buildReadOnly('Email', user.email, Icons.email_outlined),
+              ],
+            ),
+            const SizedBox(height: 16),
+            _buildCard(
+              context,
+              title: 'Actions',
+              children: [
+                ListTile(
+                  leading: const Icon(Icons.lock_outline),
+                  title: const Text('Changer le mot de passe'),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => context.push(AppRoutes.forgotPassword),
                 ),
-              ),
+                const Divider(height: 1),
+                ListTile(
+                  leading: const Icon(Icons.settings_outlined),
+                  title: const Text('Paramètres'),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => context.push(AppRoutes.settings),
+                ),
+                const Divider(height: 1),
+                ListTile(
+                  leading: Icon(Icons.logout, color: colorScheme.error),
+                  title: Text('Déconnexion',
+                      style: TextStyle(color: colorScheme.error)),
+                  onTap: _handleLogout,
+                ),
+              ],
             ),
           ],
         ),
@@ -179,398 +175,56 @@ class _ProfileScreenState extends State<ProfileScreen> {
     );
   }
 
-  // ---------------- Info card ----------------
-  Widget _buildInfoCard(UserModel user) {
-    final isVet = user.role.toUpperCase() == 'VET';
-    final hasPhone = user.phone != null && user.phone!.isNotEmpty;
-
+  Widget _buildCard(BuildContext context,
+      {required String title, required List<Widget> children}) {
     return Card(
-      shape:
-          RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-      child: Column(
-        children: [
-          ListTile(
-            leading: const Icon(Icons.phone, color: AppColors.primary),
-            title: Text(
-              hasPhone ? user.phone! : 'Téléphone non renseigné',
-              style: AppTextStyles.bodyLarge,
-            ),
-          ),
-          const Divider(height: 1),
-          ListTile(
-            leading: const Icon(Icons.badge, color: AppColors.primary),
-            title: Text('Rôle : ${_roleLabel(user.role)}',
-                style: AppTextStyles.bodyLarge),
-          ),
-          if (isVet && user.clinicId != null) ...[
-            const Divider(height: 1),
-            ListTile(
-              leading: const Icon(Icons.local_hospital,
-                  color: AppColors.primary),
-              title: Text('Clinique : ${user.clinicId}',
-                  style: AppTextStyles.bodyLarge),
-            ),
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(title,
+                style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                    fontWeight: FontWeight.bold)),
+            const SizedBox(height: 16),
+            ...children,
           ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildField(TextEditingController controller, String label,
+      bool enabled, {TextInputType? keyboard}) {
+    return TextField(
+      controller: controller,
+      enabled: enabled,
+      keyboardType: keyboard,
+      decoration: InputDecoration(
+        labelText: label,
+        border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+      ),
+    );
+  }
+
+  Widget _buildReadOnly(String label, String value, IconData? icon) {
+    return Row(
+      children: [
+        if (icon != null) ...[
+          Icon(icon, size: 20, color: Colors.grey),
+          const SizedBox(width: 12),
         ],
-      ),
-    );
-  }
-
-  // ---------------- Actions ----------------
-  Widget _buildActionsCard(UserModel user) {
-    final showPinSetup =
-        !user.isPinSet && user.role.toUpperCase() != 'CLIENT';
-
-    return Card(
-      shape:
-          RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-      child: Column(
-        children: [
-          ListTile(
-            leading:
-                const Icon(Icons.edit_outlined, color: AppColors.primary),
-            title: const Text('Modifier le profil'),
-            trailing: const Icon(Icons.chevron_right,
-                color: AppColors.textHint),
-            onTap: () => _showEditProfileSheet(user),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(label,
+                  style: const TextStyle(fontSize: 12, color: Colors.grey)),
+              Text(value, style: const TextStyle(fontSize: 16)),
+            ],
           ),
-          const Divider(height: 1),
-          ListTile(
-            leading:
-                const Icon(Icons.lock_outline, color: AppColors.primary),
-            title: const Text('Changer le mot de passe'),
-            trailing: const Icon(Icons.chevron_right,
-                color: AppColors.textHint),
-            onTap: _showChangePasswordDialog,
-          ),
-          if (showPinSetup) ...[
-            const Divider(height: 1),
-            ListTile(
-              leading: const Icon(Icons.password_outlined,
-                  color: AppColors.primary),
-              title: const Text('Configurer le code PIN'),
-              trailing: const Icon(Icons.chevron_right,
-                  color: AppColors.textHint),
-              onTap: _showPinSetupDialog,
-            ),
-          ],
-          const Divider(height: 1),
-          ListTile(
-            leading: const Icon(Icons.logout, color: AppColors.error),
-            title: Text('Déconnexion',
-                style: AppTextStyles.bodyLarge
-                    .copyWith(color: AppColors.error)),
-            onTap: _confirmLogout,
-          ),
-        ],
-      ),
+        ),
+      ],
     );
-  }
-
-  // ---------------- Edit profile sheet ----------------
-  void _showEditProfileSheet(UserModel user) {
-    final firstNameCtrl = TextEditingController(text: user.firstName);
-    final lastNameCtrl = TextEditingController(text: user.lastName);
-    final phoneCtrl = TextEditingController(text: user.phone ?? '');
-    final formKey = GlobalKey<FormState>();
-    var saving = false;
-
-    showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-      ),
-      builder: (sheetCtx) {
-        return StatefulBuilder(
-          builder: (ctx, setSheetState) {
-            return Padding(
-              padding: EdgeInsets.only(
-                left: 16,
-                right: 16,
-                top: 16,
-                bottom: MediaQuery.of(ctx).viewInsets.bottom + 16,
-              ),
-              child: Form(
-                key: formKey,
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Text('Modifier le profil',
-                        style: AppTextStyles.titleMedium,
-                        textAlign: TextAlign.center),
-                    const SizedBox(height: 16),
-                    AppTextField(
-                      label: 'Prénom',
-                      controller: firstNameCtrl,
-                      validator: (v) =>
-                          (v == null || v.trim().isEmpty)
-                              ? 'Champ requis'
-                              : null,
-                    ),
-                    const SizedBox(height: 12),
-                    AppTextField(
-                      label: 'Nom',
-                      controller: lastNameCtrl,
-                      validator: (v) =>
-                          (v == null || v.trim().isEmpty)
-                              ? 'Champ requis'
-                              : null,
-                    ),
-                    const SizedBox(height: 12),
-                    AppTextField(
-                      label: 'Téléphone',
-                      controller: phoneCtrl,
-                      keyboardType: TextInputType.phone,
-                    ),
-                    const SizedBox(height: 20),
-                    AppButton(
-                      text: 'Enregistrer',
-                      isLoading: saving,
-                      onPressed: () async {
-                        if (!formKey.currentState!.validate()) return;
-                        setSheetState(() => saving = true);
-                        final result = await ctx
-                            .read<AuthRepository>()
-                            .updateProfile(
-                              firstName: firstNameCtrl.text.trim(),
-                              lastName: lastNameCtrl.text.trim(),
-                              phone: phoneCtrl.text.trim().isEmpty
-                                  ? null
-                                  : phoneCtrl.text.trim(),
-                            );
-                        if (!ctx.mounted) return;
-                        setSheetState(() => saving = false);
-                        if (result is Success) {
-                          await context.read<AuthProvider>().refreshUser();
-                          if (!ctx.mounted) return;
-                          Navigator.of(ctx).pop();
-                          AppSnackbars.success(
-                              context, 'Profil mis à jour avec succès');
-                        } else if (result is Failure) {
-                          AppSnackbars.error(
-                              context, (result as Failure).message);
-                        }
-                      },
-                    ),
-                  ],
-                ),
-              ),
-            );
-          },
-        );
-      },
-    );
-  }
-
-  // ---------------- Change password dialog ----------------
-  void _showChangePasswordDialog() {
-    final oldCtrl = TextEditingController();
-    final newCtrl = TextEditingController();
-    final confirmCtrl = TextEditingController();
-    final formKey = GlobalKey<FormState>();
-    var saving = false;
-
-    showDialog<void>(
-      context: context,
-      builder: (dialogCtx) {
-        return StatefulBuilder(
-          builder: (ctx, setDialogState) {
-            return AlertDialog(
-              title: const Text('Changer le mot de passe'),
-              content: SingleChildScrollView(
-                child: Form(
-                  key: formKey,
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      AppTextField(
-                        label: 'Mot de passe actuel',
-                        controller: oldCtrl,
-                        obscureText: true,
-                        validator: (v) =>
-                            (v == null || v.isEmpty)
-                                ? 'Champ requis'
-                                : null,
-                      ),
-                      const SizedBox(height: 12),
-                      AppTextField(
-                        label: 'Nouveau mot de passe',
-                        controller: newCtrl,
-                        obscureText: true,
-                        validator: (v) {
-                          if (v == null || v.isEmpty) return 'Champ requis';
-                          if (v.length < 6) return 'Au moins 6 caractères';
-                          return null;
-                        },
-                      ),
-                      const SizedBox(height: 12),
-                      AppTextField(
-                        label: 'Confirmer le mot de passe',
-                        controller: confirmCtrl,
-                        obscureText: true,
-                        validator: (v) {
-                          if (v == null || v.isEmpty) return 'Champ requis';
-                          if (v != newCtrl.text) {
-                            return 'Les mots de passe ne correspondent pas';
-                          }
-                          return null;
-                        },
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-              actions: [
-                TextButton(
-                  onPressed: saving ? null : () => Navigator.of(ctx).pop(),
-                  child: const Text('Annuler'),
-                ),
-                AppButton(
-                  text: 'Modifier',
-                  isLoading: saving,
-                  fullWidth: false,
-                  onPressed: () async {
-                    if (!formKey.currentState!.validate()) return;
-                    setDialogState(() => saving = true);
-                    final result = await ctx.read<AuthService>().changePassword(
-                      oldPassword: oldCtrl.text,
-                      newPassword: newCtrl.text,
-                      newPasswordConfirmation: confirmCtrl.text,
-                    );
-                    if (!ctx.mounted) return;
-                    setDialogState(() => saving = false);
-                    if (result is Success) {
-                      Navigator.of(ctx).pop();
-                      AppSnackbars.success(
-                          context, 'Mot de passe modifié avec succès');
-                    } else if (result is Failure) {
-                      AppSnackbars.error(context, result.message);
-                    }
-                  },
-                ),
-              ],
-            );
-          },
-        );
-      },
-    );
-  }
-
-  // ---------------- PIN setup dialog ----------------
-  void _showPinSetupDialog() {
-    final pinCtrl = TextEditingController();
-    final confirmCtrl = TextEditingController();
-    final formKey = GlobalKey<FormState>();
-    var saving = false;
-
-    showDialog<void>(
-      context: context,
-      builder: (dialogCtx) {
-        return StatefulBuilder(
-          builder: (ctx, setDialogState) {
-            return AlertDialog(
-              title: const Text('Configurer le code PIN'),
-              content: SingleChildScrollView(
-                child: Form(
-                  key: formKey,
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      AppTextField(
-                        label: 'Code PIN (4 chiffres)',
-                        controller: pinCtrl,
-                        keyboardType: TextInputType.number,
-                        validator: (v) {
-                          if (v == null || v.isEmpty) return 'Champ requis';
-                          if (v.length != 4) {
-                            return 'Le code doit faire 4 chiffres';
-                          }
-                          return null;
-                        },
-                      ),
-                      const SizedBox(height: 12),
-                      AppTextField(
-                        label: 'Confirmer le code PIN',
-                        controller: confirmCtrl,
-                        keyboardType: TextInputType.number,
-                        validator: (v) {
-                          if (v == null || v.isEmpty) return 'Champ requis';
-                          if (v != pinCtrl.text) {
-                            return 'Les codes ne correspondent pas';
-                          }
-                          return null;
-                        },
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-              actions: [
-                TextButton(
-                  onPressed: saving ? null : () => Navigator.of(ctx).pop(),
-                  child: const Text('Annuler'),
-                ),
-                AppButton(
-                  text: 'Enregistrer',
-                  isLoading: saving,
-                  fullWidth: false,
-                  onPressed: () async {
-                    if (!formKey.currentState!.validate()) return;
-                    setDialogState(() => saving = true);
-                    final result = await ctx.read<AuthService>().setupPin(
-                      pinCode: pinCtrl.text,
-                      pinCodeConfirmation: confirmCtrl.text,
-                    );
-                    if (!ctx.mounted) return;
-                    setDialogState(() => saving = false);
-                    if (result is Success) {
-                      await context.read<AuthProvider>().refreshUser();
-                      if (!ctx.mounted) return;
-                      Navigator.of(ctx).pop();
-                      AppSnackbars.success(
-                          context, 'Code PIN configuré avec succès');
-                    } else if (result is Failure) {
-                      AppSnackbars.error(context, result.message);
-                    }
-                  },
-                ),
-              ],
-            );
-          },
-        );
-      },
-    );
-  }
-
-  // ---------------- Logout ----------------
-  Future<void> _confirmLogout() async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Déconnexion'),
-        content: const Text('Voulez-vous vraiment vous déconnecter ?'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(false),
-            child: const Text('Annuler'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(true),
-            style: TextButton.styleFrom(foregroundColor: AppColors.error),
-            child: const Text('Déconnexion'),
-          ),
-        ],
-      ),
-    );
-
-    if (confirmed != true) return;
-
-    setState(() => _loading = true);
-    await context.read<AuthProvider>().logout();
-    if (!mounted) return;
-    setState(() => _loading = false);
-    context.go('/login');
   }
 }

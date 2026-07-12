@@ -1,10 +1,11 @@
+/// Écran Paramètres.
+library;
+
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
-import 'package:go_router/go_router.dart';
 
-import 'package:vetcompagnon/providers/auth_provider.dart';
-import 'package:vetcompagnon/core/theme/app_colors.dart';
-import 'package:vetcompagnon/core/theme/app_text_styles.dart';
+import '../../../providers/auth_provider.dart';
+import '../../../shared/feedback/snackbars.dart';
 
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key});
@@ -14,217 +15,178 @@ class SettingsScreen extends StatefulWidget {
 }
 
 class _SettingsScreenState extends State<SettingsScreen> {
-  bool _notificationsEnabled = true;
+  ThemeMode _themeMode = ThemeMode.system;
 
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('Paramètres'),
-      ),
-      body: ListView(
-        padding: const EdgeInsets.symmetric(vertical: 12),
-        children: [
-          _SettingsSection(
-            title: 'Général',
-            children: [
-              ListTile(
-                leading: const Icon(Icons.language, color: AppColors.primary),
-                title: const Text('Langue'),
-                subtitle: const Text('Langue de l\'application'),
-                trailing: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: const [
-                    Text('Français'),
-                    SizedBox(width: 4),
-                    Icon(Icons.chevron_right, color: AppColors.textHint),
-                  ],
-                ),
-                onTap: () {
-                  // Informational only for now.
-                },
-              ),
-              const _Divider(),
-              ListTile(
-                leading:
-                    const Icon(Icons.notifications_active, color: AppColors.primary),
-                title: const Text('Notifications'),
-                subtitle: const Text('Recevoir les notifications'),
-                trailing: Switch(
-                  value: _notificationsEnabled,
-                  activeColor: AppColors.primary,
-                  onChanged: (value) {
-                    setState(() => _notificationsEnabled = value);
-                  },
-                ),
-              ),
-            ],
-          ),
-          _SettingsSection(
-            title: 'Application',
-            children: [
-              ListTile(
-                leading:
-                    const Icon(Icons.info_outline, color: AppColors.primary),
-                title: const Text('Version'),
-                trailing: const Text('1.0.0',
-                    style: TextStyle(color: AppColors.textSecondary)),
-              ),
-              const _Divider(),
-              ListTile(
-                leading:
-                    const Icon(Icons.assignment_outlined, color: AppColors.primary),
-                title: const Text('À propos'),
-                trailing: const Icon(Icons.chevron_right,
-                    color: AppColors.textHint),
-                onTap: () => _showAboutDialog(context),
-              ),
-            ],
-          ),
-          _SettingsSection(
-            title: 'Compte',
-            children: [
-              ListTile(
-                leading: const Icon(Icons.person_outline, color: AppColors.primary),
-                title: const Text('Profil'),
-                trailing: const Icon(Icons.chevron_right,
-                    color: AppColors.textHint),
-                onTap: () => context.go('/profile'),
-              ),
-              const _Divider(),
-              ListTile(
-                leading: const Icon(Icons.logout, color: AppColors.error),
-                title: Text(
-                  'Déconnexion',
-                  style: AppTextStyles.bodyLarge
-                      ?.copyWith(color: AppColors.error),
-                ),
-                onTap: () => _confirmLogout(context),
-              ),
-            ],
-          ),
-          const SizedBox(height: 24),
-        ],
-      ),
-    );
+  Future<void> _handleChangeTheme(ThemeMode mode) async {
+    setState(() => _themeMode = mode);
+    AppSnackbars.success(context, 'Thème mis à jour');
   }
 
-  void _showAboutDialog(BuildContext context) {
-    showDialog<void>(
+  Future<void> _handleSetupPin() async {
+    final pin = await showDialog<String>(
       context: context,
-      builder: (ctx) {
-        return AboutDialog(
-          applicationName: 'VetCompagnon',
-          applicationVersion: '1.0.0',
-          applicationLegalese: '© 2026 VetCompagnon',
-          applicationIcon: Container(
-            width: 48,
-            height: 48,
-            decoration: BoxDecoration(
-              color: AppColors.primary.withValues(alpha: 0.12),
-              borderRadius: BorderRadius.circular(12),
-            ),
-            child: const Icon(
-              Icons.pets,
-              color: AppColors.primary,
-              size: 28,
-            ),
-          ),
-          children: const [
-            SizedBox(height: 12),
-            Text(
-              'VetCompagnon est une application dédiée à la gestion '
-              'vétérinaire et fournisseur. Connectez cliniques et '
-              'fournisseurs en toute simplicité.',
-            ),
-          ],
-        );
-      },
+      builder: (context) => _PinSetupDialog(),
     );
-  }
-
-  Future<void> _confirmLogout(BuildContext context) async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Déconnexion'),
-        content: const Text('Voulez-vous vraiment vous déconnecter ?'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(false),
-            child: const Text('Annuler'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(true),
-            style: TextButton.styleFrom(foregroundColor: AppColors.error),
-            child: const Text('Déconnexion'),
-          ),
-        ],
-      ),
-    );
-
-    if (confirmed == true && context.mounted) {
-      await context.read<AuthProvider>().logout();
-      if (context.mounted) {
-        context.go('/login');
+    if (pin != null && mounted) {
+      final success = await context.read<AuthProvider>().setupPin(pin);
+      if (!mounted) return;
+      if (success) {
+        AppSnackbars.success(context, 'PIN configuré');
+      } else {
+        AppSnackbars.error(
+            context, context.read<AuthProvider>().failure?.message ?? 'Erreur');
       }
     }
   }
-}
-
-class _SettingsSection extends StatelessWidget {
-  final String title;
-  final List<Widget> children;
-
-  const _SettingsSection({
-    required this.title,
-    required this.children,
-  });
 
   @override
   Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+    final auth = context.watch<AuthProvider>();
+    final user = auth.user;
+    final requiresPin = user != null && !user.isClient;
+
+    return Scaffold(
+      appBar: AppBar(title: const Text('Paramètres')),
+      body: ListView(
         children: [
-          Padding(
-            padding: const EdgeInsets.only(left: 12, bottom: 8),
-            child: Text(
-              title.toUpperCase(),
-              style: AppTextStyles.labelMedium?.copyWith(
-                color: AppColors.textSecondary,
-                letterSpacing: 0.8,
-                fontWeight: FontWeight.w600,
+          _buildSection(context, title: 'Apparence', children: [
+            RadioListTile<ThemeMode>(
+              title: const Text('Système'),
+              value: ThemeMode.system,
+              groupValue: _themeMode,
+              onChanged: (v) => _handleChangeTheme(v!),
+            ),
+            RadioListTile<ThemeMode>(
+              title: const Text('Clair'),
+              value: ThemeMode.light,
+              groupValue: _themeMode,
+              onChanged: (v) => _handleChangeTheme(v!),
+            ),
+            RadioListTile<ThemeMode>(
+              title: const Text('Sombre'),
+              value: ThemeMode.dark,
+              groupValue: _themeMode,
+              onChanged: (v) => _handleChangeTheme(v!),
+            ),
+          ]),
+          if (requiresPin)
+            _buildSection(context, title: 'Sécurité', children: [
+              ListTile(
+                leading: const Icon(Icons.pin_outlined),
+                title: Text(user?.isPinSet == true
+                    ? 'Modifier le PIN'
+                    : 'Configurer le PIN'),
+                subtitle: const Text('Code à 4 chiffres pour les modules financiers'),
+                trailing: user?.isPinSet == true
+                    ? const Icon(Icons.check_circle, color: Colors.green)
+                    : const Icon(Icons.chevron_right),
+                onTap: _handleSetupPin,
               ),
+            ]),
+          _buildSection(context, title: 'À propos', children: [
+            const ListTile(
+              leading: Icon(Icons.info_outline),
+              title: Text('Version'),
+              subtitle: Text('1.0.0+1'),
             ),
-          ),
-          Card(
-            margin: EdgeInsets.zero,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(12),
+            const ListTile(
+              leading: Icon(Icons.policy_outlined),
+              title: Text('Politique de confidentialité'),
+              trailing: Icon(Icons.chevron_right),
             ),
-            child: Column(
-              children: children,
-            ),
-          ),
+          ]),
         ],
       ),
     );
   }
+
+  Widget _buildSection(BuildContext context,
+      {required String title, required List<Widget> children}) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 24, 16, 8),
+          child: Text(title.toUpperCase(),
+              style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                  color: Theme.of(context).colorScheme.primary,
+                  fontWeight: FontWeight.bold)),
+        ),
+        Card(
+          margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+          child: Column(children: children),
+        ),
+      ],
+    );
+  }
 }
 
-class _Divider extends StatelessWidget {
-  const _Divider();
+class _PinSetupDialog extends StatefulWidget {
+  @override
+  State<_PinSetupDialog> createState() => _PinSetupDialogState();
+}
+
+class _PinSetupDialogState extends State<_PinSetupDialog> {
+  final _controller = TextEditingController();
+  final _confirmController = TextEditingController();
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    _confirmController.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
-    return const Divider(
-      height: 1,
-      thickness: 0.7,
-      indent: 16,
-      endIndent: 0,
-      color: AppColors.outlineVariant,
+    return AlertDialog(
+      title: const Text('Configurer le PIN'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          TextField(
+            controller: _controller,
+            keyboardType: TextInputType.number,
+            maxLength: 4,
+            obscureText: true,
+            decoration: const InputDecoration(
+              labelText: 'PIN (4 chiffres)',
+              border: OutlineInputBorder(),
+            ),
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _confirmController,
+            keyboardType: TextInputType.number,
+            maxLength: 4,
+            obscureText: true,
+            decoration: const InputDecoration(
+              labelText: 'Confirmer le PIN',
+              border: OutlineInputBorder(),
+            ),
+          ),
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Annuler'),
+        ),
+        FilledButton(
+          onPressed: () {
+            if (_controller.text.length != 4) {
+              AppSnackbars.error(context, 'Le PIN doit contenir 4 chiffres');
+              return;
+            }
+            if (_controller.text != _confirmController.text) {
+              AppSnackbars.error(context, 'Les PIN ne correspondent pas');
+              return;
+            }
+            Navigator.pop(context, _controller.text);
+          },
+          child: const Text('Valider'),
+        ),
+      ],
     );
   }
 }

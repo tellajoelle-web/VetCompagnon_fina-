@@ -1,211 +1,365 @@
-import 'package:vetcompagnon/core/storage/secure_storage_service.dart';
-import 'package:vetcompagnon/core/utils/result.dart';
-import 'package:vetcompagnon/data/models/user_model.dart';
-import 'package:vetcompagnon/data/repositories/auth_repository.dart';
-
-/// Plain (non-reactive) authentication service.
+/// Service d'authentification.
 ///
-/// Wraps [AuthRepository] and is responsible for persisting / clearing
-/// credentials in [SecureStorageService]. UI state management lives in
-/// [AuthProvider]; this class has no listeners.
-class AuthService {
-  AuthService(this._repo, this._storage);
+/// Gère :
+/// - Login/Register/Logout
+/// - Refresh token automatique
+/// - Vérification email
+/// - Gestion du PIN
+/// - Onboarding
+library;
 
-  final AuthRepository _repo;
-  final SecureStorageService _storage;
+import 'package:dio/dio.dart';
 
-  // ─── Auth ────────────────────────────────────────────────────────────────
+import '../core/network/api_client.dart';
+import '../core/storage/secure_storage_service.dart';
+import '../core/storage/storage_service.dart';
+import '../data/models/auth_response_model.dart';
 
-  /// Login and, on a normal success, persist the returned tokens + user id.
-  Future<Result<Map<String, dynamic>>> login({
+// =============================================================================
+// Interface minimale requise par l'AuthInterceptor
+// =============================================================================
+
+/// ✅ Interface minimale requise par l'AuthInterceptor.
+///
+/// Permet de casser la dépendance circulaire entre ApiClient et AuthService.
+/// L'interceptor n'a besoin que de ces 3 méthodes pour fonctionner.
+///
+/// Cette interface est définie dans ce fichier (et non dans api_client.dart)
+/// pour éviter les imports circulaires.
+abstract class IAuthService {
+  /// Récupère le token d'accès actuel depuis le stockage sécurisé.
+  Future<String?> getAccessToken();
+
+  /// Tente de rafraîchir le token d'accès avec le refresh token.
+  /// Retourne `true` si le refresh a réussi, `false` sinon.
+  Future<bool> refreshToken();
+
+  /// Déconnecte l'utilisateur (nettoie les tokens et l'état).
+  Future<void> logout();
+}
+
+// =============================================================================
+// Implémentation concrète
+// =============================================================================
+
+/// Service d'authentification centralisé.
+///
+/// ✅ Implémente [IAuthService] pour pouvoir être injecté dans [ApiClient]
+/// via l'[AuthInterceptor].
+class AuthService implements IAuthService {
+  final ApiClient _apiClient;
+  final SecureStorageService _secureStorage;
+  final StorageService _storage;
+
+  AuthService({
+    required ApiClient apiClient,
+    required SecureStorageService secureStorage,
+    required StorageService storage,
+  })  : _apiClient = apiClient,
+        _secureStorage = secureStorage,
+        _storage = storage;
+
+  // =========================================================================
+  // 🔐 Implémentation de IAuthService (utilisé par AuthInterceptor)
+  // =========================================================================
+
+  @override
+  Future<String?> getAccessToken() async {
+    return await _secureStorage.getAccessToken();
+  }
+
+  @override
+  Future<bool> refreshToken() async {
+    try {
+      final refreshTokenValue = await _secureStorage.getRefreshToken();
+      if (refreshTokenValue == null) return false;
+
+      final response = await _apiClient.post<Map<String, dynamic>>(
+        '/auth/refresh',
+        data: {'refresh_token': refreshTokenValue},
+      );
+
+      final data = response.data?['data'] as Map<String, dynamic>?;
+      final newAccessToken = data?['access_token'] as String?;
+
+      if (newAccessToken != null) {
+        await _secureStorage.saveAccessToken(newAccessToken);
+        return true;
+      }
+      return false;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  @override
+  Future<void> logout() async {
+    try {
+      final refreshTokenValue = await _secureStorage.getRefreshToken();
+      if (refreshTokenValue != null) {
+        await _apiClient.post(
+          '/auth/logout',
+          data: {'refresh_token': refreshTokenValue},
+        );
+      }
+    } catch (e) {
+      // Ignore les erreurs de logout API
+    } finally {
+      await _secureStorage.clearAll();
+      await _storage.clearAll();
+    }
+  }
+
+  // =========================================================================
+  // 🔐 Authentification
+  // =========================================================================
+
+  /// Connexion email/password.
+  Future<AuthResponse> login({
     required String email,
     required String password,
   }) async {
-    final result = await _repo.login(email: email, password: password);
-    if (result is Success<Map<String, dynamic>>) {
-      await _persistSession(result.data);
-    }
-    return result;
+    final response = await _apiClient.post<Map<String, dynamic>>(
+      '/auth/login',
+      data: {
+        'email': email,
+        'password': password,
+      },
+    );
+
+    final authResponse = AuthResponse.fromJson(response.data ?? {});
+    await _saveAuthData(authResponse);
+    return authResponse;
   }
 
-  /// Register a new account. Returns the raw payload (`user_id`, `role`, ...).
-  Future<Result<Map<String, dynamic>>> register({
+  /// Inscription.
+  Future<AuthResponse> register({
     required String email,
     required String password,
-    required String passwordConfirmation,
     required String role,
     String? firstName,
     String? lastName,
-  }) {
-    return _repo.register(
-      email: email,
-      password: password,
-      passwordConfirmation: passwordConfirmation,
-      role: role,
-      firstName: firstName,
-      lastName: lastName,
+  }) async {
+    final response = await _apiClient.post<Map<String, dynamic>>(
+      '/auth/register',
+      data: {
+        'email': email,
+        'password': password,
+        'password_confirmation': password,
+        'role': role,
+        if (firstName != null) 'first_name': firstName,
+        if (lastName != null) 'last_name': lastName,
+      },
     );
+
+    return AuthResponse.fromJson(response.data ?? {});
   }
 
-  /// Reads the stored refresh token, asks the repo to refresh, and stores the
-  /// new access token (and refresh token when the server rotates it).
-  Future<Result<Map<String, dynamic>?>> refreshTokens() async {
-    final refreshToken = await _storage.get(SecureStorageService.refreshToken);
-    if (refreshToken == null || refreshToken.isEmpty) {
-      return Result.failure('No refresh token available');
-    }
+  /// Connexion Google OAuth.
+  Future<AuthResponse> loginWithGoogle({
+    required String idToken,
+    String role = 'CLIENT',
+  }) async {
+    final response = await _apiClient.post<Map<String, dynamic>>(
+      '/auth/google',
+      data: {
+        'id_token': idToken,
+        'role': role,
+      },
+    );
 
-    final result = await _repo.refreshToken(refreshToken);
-    if (result is Success<Map<String, dynamic>?> && result.data != null) {
-      final data = result.data!;
-      final accessToken = _readString(data, 'access_token');
-      final newRefresh = _readString(data, 'refresh_token');
-      if (accessToken != null) {
-        await _storage.save(SecureStorageService.accessToken, accessToken);
-      }
-      if (newRefresh != null) {
-        await _storage.save(SecureStorageService.refreshToken, newRefresh);
-      }
-    }
-    return result;
+    final authResponse = AuthResponse.fromJson(response.data ?? {});
+    await _saveAuthData(authResponse);
+    return authResponse;
   }
 
-  /// Logs the user out server-side (best-effort) then clears local storage.
-  Future<Result<void>> logout() async {
-    final refreshToken = await _storage.get(SecureStorageService.refreshToken);
-    final result = await _repo.logout(refreshToken: refreshToken ?? '');
-    await _storage.clear();
-    return result;
+  /// Déconnexion explicite (appelée par l'utilisateur).
+  Future<void> logoutExplicit() async {
+    await logout();
   }
 
-  /// Verify the email of [userId] with [code]. On success, persist the
-  /// returned tokens.
-  Future<Result<Map<String, dynamic>>> verifyEmail({
+  // =========================================================================
+  // 📧 Vérification email
+  // =========================================================================
+
+  /// Vérifie l'email avec un code OTP.
+  Future<AuthResponse> verifyEmail({
     required String userId,
     required String code,
   }) async {
-    final result = await _repo.verifyEmail(userId: userId, code: code);
-    if (result is Success<Map<String, dynamic>>) {
-      await _persistSession(result.data);
-    }
-    return result;
+    final response = await _apiClient.post<Map<String, dynamic>>(
+      '/auth/verify-email',
+      data: {
+        'user_id': userId,
+        'code': code,
+      },
+    );
+
+    final authResponse = AuthResponse.fromJson(response.data ?? {});
+    await _saveAuthData(authResponse);
+    return authResponse;
   }
 
-  Future<Result<void>> resendVerification({required String userId}) {
-    return _repo.resendVerification(userId: userId);
+  /// Renvoie un code OTP.
+  Future<void> resendVerificationCode(String userId) async {
+    await _apiClient.post(
+      '/auth/resend-verification',
+      data: {'user_id': userId},
+    );
   }
 
-  Future<Result<void>> forgotPassword({required String email}) {
-    return _repo.forgotPassword(email: email);
+  // =========================================================================
+  // 🔑 Mot de passe
+  // =========================================================================
+
+  /// Demande un reset de mot de passe.
+  Future<void> forgotPassword(String email) async {
+    await _apiClient.post(
+      '/auth/forgot-password',
+      data: {'email': email},
+    );
   }
 
-  Future<Result<void>> resetPassword({
+  /// Réinitialise le mot de passe.
+  Future<void> resetPassword({
     required String token,
     required String email,
     required String password,
-    required String passwordConfirmation,
-  }) {
-    return _repo.resetPassword(
-      token: token,
-      email: email,
-      password: password,
-      passwordConfirmation: passwordConfirmation,
+  }) async {
+    await _apiClient.post(
+      '/auth/reset-password',
+      data: {
+        'token': token,
+        'email': email,
+        'password': password,
+        'password_confirmation': password,
+      },
     );
   }
 
-  // ─── Profile ─────────────────────────────────────────────────────────────
-
-  /// Fetches /me and parses the payload into a [UserModel].
-  Future<Result<UserModel>> getProfile() async {
-    final result = await _repo.getProfile();
-    if (result is Success<Map<String, dynamic>>) {
-      return Result.success(UserModel.fromJson(result.data));
-    }
-    final failure = result as Failure;
-    return Result.failure(failure.message, failure.statusCode);
-  }
-
-  Future<Result<UserModel>> updateProfile({
-    String? firstName,
-    String? lastName,
-    String? phone,
-    String? photoPath,
-  }) {
-    return _repo.updateProfile(
-      firstName: firstName,
-      lastName: lastName,
-      phone: phone,
-      photoPath: photoPath,
-    );
-  }
-
-  Future<Result<void>> changePassword({
+  /// Change le mot de passe (utilisateur connecté).
+  Future<void> changePassword({
     required String oldPassword,
     required String newPassword,
-    required String newPasswordConfirmation,
-  }) {
-    return _repo.changePassword(
-      oldPassword: oldPassword,
-      newPassword: newPassword,
-      newPasswordConfirmation: newPasswordConfirmation,
+  }) async {
+    await _apiClient.patch(
+      '/me/password',
+      data: {
+        'old_password': oldPassword,
+        'new_password': newPassword,
+        'new_password_confirmation': newPassword,
+      },
     );
   }
 
-  // ─── PIN ─────────────────────────────────────────────────────────────────
+  // =========================================================================
+  // 🔢 PIN
+  // =========================================================================
 
-  Future<Result<void>> setupPin({
-    required String pinCode,
-    required String pinCodeConfirmation,
-  }) {
-    return _repo.setupPin(
-      pinCode: pinCode,
-      pinCodeConfirmation: pinCodeConfirmation,
+  /// Configure le PIN.
+  Future<void> setupPin(String pin) async {
+    await _apiClient.post(
+      '/me/pin/setup',
+      data: {
+        'pin_code': pin,
+        'pin_code_confirmation': pin,
+      },
     );
+    await _storage.setPinSet(true);
   }
 
-  Future<Result<Map<String, dynamic>>> verifyPin({
-    required String pinCode,
-  }) {
-    return _repo.verifyPin(pinCode: pinCode);
+  /// Vérifie le PIN et retourne un token de session.
+  Future<String> verifyPin(String pin) async {
+    final response = await _apiClient.post<Map<String, dynamic>>(
+      '/me/pin/verify',
+      data: {'pin_code': pin},
+    );
+
+    final data = response.data?['data'] as Map<String, dynamic>? ?? {};
+    final pinSessionToken = data['pin_session_token'] as String? ?? '';
+    await _secureStorage.savePinSessionToken(pinSessionToken);
+    return pinSessionToken;
   }
 
-  // ─── Storage helpers ─────────────────────────────────────────────────────
+  // =========================================================================
+  // 🏥 Onboarding
+  // =========================================================================
 
-  /// Returns `true` when both access and refresh tokens are present.
-  Future<bool> hasStoredTokens() async {
-    final access = await _storage.get(SecureStorageService.accessToken);
-    final refresh = await _storage.get(SecureStorageService.refreshToken);
-    return access != null &&
-        access.isNotEmpty &&
-        refresh != null &&
-        refresh.isNotEmpty;
+  /// Onboarding clinique (VET).
+  Future<void> onboardingClinic({
+    required String clinicName,
+    required String address,
+    required String country,
+    required String phone,
+    double? gpsLat,
+    double? gpsLng,
+    List<String>? openingHours,
+  }) async {
+    await _apiClient.post(
+      '/onboarding/clinic',
+      data: {
+        'clinic_name': clinicName,
+        'address': address,
+        'country': country,
+        'phone': phone,
+        if (gpsLat != null) 'gps_lat': gpsLat,
+        if (gpsLng != null) 'gps_lng': gpsLng,
+        if (openingHours != null) 'opening_hours': openingHours,
+      },
+    );
+    await _storage.setSetupCompleted(true);
   }
 
-  /// Clears everything held in secure storage.
-  Future<void> clearSession() => _storage.clear();
+  /// Onboarding fournisseur (SUPPLIER).
+  Future<void> onboardingSupplier({
+    required String companyName,
+    required String country,
+    String? description,
+    String? address,
+    String? coverageRegion,
+    String? phone,
+  }) async {
+    await _apiClient.post(
+      '/onboarding/supplier',
+      data: {
+        'company_name': companyName,
+        'country': country,
+        if (description != null) 'description': description,
+        if (address != null) 'address': address,
+        if (coverageRegion != null) 'coverage_region': coverageRegion,
+        if (phone != null) 'phone': phone,
+      },
+    );
+    await _storage.setSetupCompleted(true);
+  }
 
-  // ─── Private ─────────────────────────────────────────────────────────────
+  // =========================================================================
+  // 🛠️ Helpers
+  // =========================================================================
 
-  /// Persists tokens + user id from a successful auth payload when present.
-  Future<void> _persistSession(Map<String, dynamic> data) async {
-    final accessToken = _readString(data, 'access_token');
-    final refreshToken = _readString(data, 'refresh_token');
-    final userId = _readString(data, 'user_id') ?? _readString(data, 'id');
-
-    if (accessToken != null) {
-      await _storage.save(SecureStorageService.accessToken, accessToken);
+  /// Sauvegarde les données d'authentification.
+  Future<void> _saveAuthData(AuthResponse authResponse) async {
+    if (authResponse.accessToken != null) {
+      await _secureStorage.saveAccessToken(authResponse.accessToken!);
     }
-    if (refreshToken != null) {
-      await _storage.save(SecureStorageService.refreshToken, refreshToken);
+    if (authResponse.refreshToken != null) {
+      await _secureStorage.saveRefreshToken(authResponse.refreshToken!);
     }
-    if (userId != null) {
-      await _storage.save(SecureStorageService.userId, userId);
-    }
-  }
+    if (authResponse.user != null) {
+      await _storage.setUserId(authResponse.user!.id);
+      await _storage.setUserRole(authResponse.user!.role);
+      await _storage.setUserEmail(authResponse.user!.email);
+      await _storage.setEmailVerified(authResponse.user!.isEmailVerified);
+      await _storage.setSetupCompleted(authResponse.user!.isSetupCompleted);
+      await _storage.setPinSet(authResponse.user!.isPinSet);
 
-  String? _readString(Map<String, dynamic> map, String key) {
-    final value = map[key];
-    if (value == null) return null;
-    return value.toString();
+      if (authResponse.user!.clinicId != null) {
+        await _storage.setClinicId(authResponse.user!.clinicId!);
+      }
+      if (authResponse.user!.supplierId != null) {
+        await _storage.setSupplierId(authResponse.user!.supplierId!);
+      }
+    }
+    await _storage.setLoggedIn(true);
   }
 }

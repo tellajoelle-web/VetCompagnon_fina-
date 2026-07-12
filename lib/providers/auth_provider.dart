@@ -1,392 +1,579 @@
+/// Provider d'authentification — état global de l'utilisateur connecté.
+library;
+
 import 'package:flutter/foundation.dart';
 
-import 'package:vetcompagnon/core/storage/secure_storage_service.dart';
-import 'package:vetcompagnon/core/utils/result.dart';
-import 'package:vetcompagnon/data/models/user_model.dart';
-import 'package:vetcompagnon/services/auth_service.dart';
-import 'package:vetcompagnon/services/onesignal_service.dart';
-import 'package:vetcompagnon/services/session_service.dart';
+import '../core/errors/failures.dart';
+import '../core/storage/secure_storage_service.dart';
+import '../core/storage/storage_service.dart';
+import '../core/utils/result.dart';
+import '../data/models/auth_response_model.dart';
+import '../data/models/user_model.dart';
+import '../data/repositories/auth_repository.dart';
+import '../services/onesignal_service.dart';
 
-/// Reactive authentication state for the UI / router.
-///
-/// Wraps [AuthService] and exposes the small amount of state the rest of the
-/// app cares about: the current user, whether the session is authenticated,
-/// the loading flag, and the optional "missing step" the backend may require
-/// (`email_verification` or `onboarding_info`) before granting full access.
+/// États possibles du provider d'authentification.
+enum AuthStatus {
+  initial,
+  loading,
+  authenticated,
+  unauthenticated,
+  emailVerificationRequired,
+  onboardingRequired,
+}
+
+/// Provider d'authentification global.
 class AuthProvider extends ChangeNotifier {
+  final AuthRepository _authRepository;
+  final SecureStorageService _secureStorage;
+  final StorageService _storage;
+  final OneSignalService _oneSignalService;
+
   AuthProvider({
-    required this.authService,
-    required this.secureStorageService,
-    required this.oneSignalService,
-    required this.sessionService,
-  });
+    required AuthRepository authRepository,
+    required SecureStorageService secureStorage,
+    required StorageService storage,
+    required OneSignalService oneSignalService,
+  })  : _authRepository = authRepository,
+        _secureStorage = secureStorage,
+        _storage = storage,
+        _oneSignalService = oneSignalService;
 
-  final AuthService authService;
-  final SecureStorageService secureStorageService;
-  final OneSignalService oneSignalService;
-  final SessionService sessionService;
+  // =========================================================================
+  // État
+  // =========================================================================
 
-  // ─── State ───────────────────────────────────────────────────────────────
+  AuthStatus _status = AuthStatus.initial;
+  AuthStatus get status => _status;
 
   UserModel? _user;
-  bool _isAuthenticated = false;
-  bool _isLoading = false;
-  String? _missingStep;
-  String? _errorMessage;
-
-  /// User id pending email verification (after register or a partial login).
-  String? _pendingUserId;
-
-  // ─── Getters ─────────────────────────────────────────────────────────────
-
-  bool get isAuthenticated => _isAuthenticated;
-  bool get isLoading => _isLoading;
   UserModel? get user => _user;
-  String? get missingStep => _missingStep;
-  String? get errorMessage => _errorMessage;
+
+  Failure? _failure;
+  Failure? get failure => _failure;
+
+  bool _isLoading = false;
+  bool get isLoading => _isLoading;
+
+  String? _pinSessionToken;
+  String? get pinSessionToken => _pinSessionToken;
+
+  String? _pendingUserId;
   String? get pendingUserId => _pendingUserId;
 
-  bool get isVet => _user?.role.toUpperCase() == 'VET';
-  bool get isSupervisor => _user?.role.toUpperCase() == 'SUPERVISOR';
-  bool get isSeller => _user?.role.toUpperCase() == 'SELLER';
-  bool get isSupplier => _user?.role.toUpperCase() == 'SUPPLIER';
+  // =========================================================================
+  // Getters helpers
+  // =========================================================================
 
-  // ─── Startup ─────────────────────────────────────────────────────────────
+  bool get isAuthenticated => _status == AuthStatus.authenticated;
+  bool get isClient => _user?.isClient ?? false;
+  bool get isVet => _user?.isVet ?? false;
+  bool get isSupervisor => _user?.isSupervisor ?? false;
+  bool get isSeller => _user?.isSeller ?? false;
+  bool get isSupplier => _user?.isSupplier ?? false;
 
-  /// Called once on app start. Validates any stored session against /me.
-  Future<void> checkAuth() async {
-    _setLoading(true);
+  bool get needsOnboarding =>
+      _user != null &&
+          !_user!.isSetupCompleted &&
+          (_user!.isVet || _user!.isSupplier);
+
+  bool get needsEmailVerification =>
+      _user != null && !_user!.isEmailVerified;
+
+  // =========================================================================
+  // Initialisation
+  // =========================================================================
+
+  Future<void> checkAuthStatus() async {
+    _setStatus(AuthStatus.loading);
+
     try {
-      if (await authService.hasStoredTokens()) {
-        final result = await authService.getProfile();
-        if (result is Success<UserModel>) {
-          _user = result.data;
-          _isAuthenticated = true;
-        } else {
-          await authService.clearSession();
-          _isAuthenticated = false;
-          _user = null;
-        }
-      } else {
-        _isAuthenticated = false;
-        _user = null;
+      final hasTokens = await _secureStorage.hasTokens();
+      if (!hasTokens) {
+        _setStatus(AuthStatus.unauthenticated);
+        return;
       }
+
+      final result = await _authRepository.getProfile();
+      await result.fold<Future<void>>(
+        onSuccess: (user) async {
+          _user = user;
+          _oneSignalService.login(user.id);
+          _setStatus(AuthStatus.authenticated);
+        },
+        onError: (failure) async {
+          final refreshToken = await _secureStorage.getRefreshToken();
+          if (refreshToken != null) {
+            final refreshResult = await _authRepository.refreshToken(
+              refreshToken,
+            );
+            await refreshResult.fold<Future<void>>(
+              onSuccess: (authResponse) async {
+                if (authResponse.accessToken != null) {
+                  await _secureStorage.saveAccessToken(
+                    authResponse.accessToken!,
+                  );
+                }
+                final profileResult = await _authRepository.getProfile();
+                await profileResult.fold<Future<void>>(
+                  onSuccess: (user) async {
+                    _user = user;
+                    _oneSignalService.login(user.id);
+                    _setStatus(AuthStatus.authenticated);
+                  },
+                  onError: (_) async {
+                    _handleUnauthenticated();
+                  },
+                );
+              },
+              onError: (_) async {
+                _handleUnauthenticated();
+              },
+            );
+          } else {
+            _handleUnauthenticated();
+          }
+        },
+      );
     } catch (e) {
-      _setError(e.toString());
-      _isAuthenticated = false;
-      _user = null;
-    } finally {
-      _setLoading(false);
+      _handleUnauthenticated();
     }
   }
 
-  // ─── Login ───────────────────────────────────────────────────────────────
+  void _handleUnauthenticated() {
+    _user = null;
+    _pinSessionToken = null;
+    _setStatus(AuthStatus.unauthenticated);
+  }
 
-  /// Attempts to authenticate. Handles the three success shapes the backend
-  /// may return:
-  ///   1. `missing == 'email_verification'` — partial login, no tokens stored.
-  ///   2. `missing == 'onboarding_info'`    — tokens stored, user may proceed
-  ///      to onboarding.
-  ///   3. Normal success                     — fully authenticated.
+  // =========================================================================
+  // 🔐 Login
+  // =========================================================================
+
   Future<void> login({
     required String email,
     required String password,
   }) async {
     _setLoading(true);
-    _setError(null);
+    _failure = null;
 
-    try {
-      final result = await authService.login(email: email, password: password);
+    final result = await _authRepository.login(
+      email: email,
+      password: password,
+    );
 
-      if (result is Failure) {
-        _setError(result.errorMessage);
-        _isAuthenticated = false;
-        return;
-      }
-
-      final data = result.data ?? <String, dynamic>{};
-      final missing = data['missing'] as String?;
-
-      if (missing == 'email_verification') {
-        // No tokens issued yet — remember the user id for the verify screen.
-        final nested = data['data'] is Map<String, dynamic>
-            ? data['data'] as Map<String, dynamic>
-            : <String, dynamic>{};
-        _pendingUserId = _readString(nested, 'user_id') ?? _readString(data, 'user_id');
-        _missingStep = 'email_verification';
-        _isAuthenticated = false;
-        return;
-      }
-
-      if (missing == 'onboarding_info') {
-        // Tokens are issued; persist them via the service then route to
-        // onboarding.
-        await _persistTokensFromMap(data);
-        final userMap = data['data'] is Map<String, dynamic>
-            ? data['data'] as Map<String, dynamic>
-            : (data['user'] is Map<String, dynamic>
-                ? data['user'] as Map<String, dynamic>
-                : null);
-        if (userMap != null) {
-          _user = _tryParseUser(userMap);
+    await result.fold<Future<void>>(
+      onSuccess: (authResponse) async {
+        await _handleAuthSuccess(authResponse);
+      },
+      onError: (failure) async {
+        _failure = failure;
+        if (failure is OnboardingFailure) {
+          _setStatus(AuthStatus.onboardingRequired);
+        } else if (failure is AuthFailure &&
+            failure.missing == 'email_verification') {
+          _pendingUserId = failure.data?['user_id'] as String?;
+          _setStatus(AuthStatus.emailVerificationRequired);
+        } else {
+          _setStatus(AuthStatus.unauthenticated);
         }
-        _missingStep = 'onboarding_info';
-        _isAuthenticated = false;
-        return;
-      }
-
-      // Normal success.
-      await _persistTokensFromMap(data);
-      final userMap = data['user'] is Map<String, dynamic>
-          ? data['user'] as Map<String, dynamic>
-          : (data['data'] is Map<String, dynamic>
-              ? data['data'] as Map<String, dynamic>
-              : null);
-      if (userMap != null) {
-        _user = _tryParseUser(userMap);
-       /* if (_user != null) {
-          await oneSignalService.loginWithUser(_user!.id.toString());
-        }*/
-      }
-      _isAuthenticated = true;
-      _missingStep = null;
-    } catch (e) {
-      _setError(e.toString());
-      _isAuthenticated = false;
-    } finally {
-      _setLoading(false);
-    }
+        _setLoading(false);
+      },
+    );
   }
 
-  // ─── Registration ────────────────────────────────────────────────────────
+  // =========================================================================
+  // 📝 Register
+  // =========================================================================
 
   Future<void> register({
     required String email,
     required String password,
-    required String passwordConfirmation,
     required String role,
     String? firstName,
     String? lastName,
   }) async {
     _setLoading(true);
-    _setError(null);
+    _failure = null;
 
-    try {
-      final result = await authService.register(
-        email: email,
-        password: password,
-        passwordConfirmation: passwordConfirmation,
-        role: role,
-        firstName: firstName,
-        lastName: lastName,
-      );
+    final result = await _authRepository.register(
+      email: email,
+      password: password,
+      role: role,
+      firstName: firstName,
+      lastName: lastName,
+    );
 
-      if (result is Failure) {
-        _setError(result.errorMessage);
-        return;
-      }
-
-      final data = result.data ?? <String, dynamic>{};
-      _pendingUserId = _readString(data, 'user_id');
-      _missingStep = 'email_verification';
-      _isAuthenticated = false;
-    } catch (e) {
-      _setError(e.toString());
-    } finally {
-      _setLoading(false);
-    }
+    await result.fold<Future<void>>(
+      onSuccess: (authResponse) async {
+        // ✅ CORRECTION : parenthèses explicites pour éviter le conflit ?? et ? :
+        _pendingUserId = authResponse.user?.id ??
+            (authResponse.missing == 'email_verification'
+                ? (authResponse.data?['user_id'] as String?)
+                : null);
+        _setStatus(AuthStatus.emailVerificationRequired);
+        _setLoading(false);
+      },
+      onError: (failure) async {
+        _failure = failure;
+        _setStatus(AuthStatus.unauthenticated);
+        _setLoading(false);
+      },
+    );
   }
 
-  // ─── Email verification ──────────────────────────────────────────────────
+  // =========================================================================
+  // 🌐 Google Login
+  // =========================================================================
 
-  Future<void> verifyEmail({required String code}) async {
-    if (_pendingUserId == null) {
-      _setError('No user pending verification.');
-      return;
-    }
+  Future<void> loginWithGoogle({
+    required String idToken,
+    String role = 'CLIENT',
+  }) async {
+    _setLoading(true);
+    _failure = null;
+
+    final result = await _authRepository.loginWithGoogle(
+      idToken: idToken,
+      role: role,
+    );
+
+    await result.fold<Future<void>>(
+      onSuccess: (authResponse) async {
+        await _handleAuthSuccess(authResponse);
+      },
+      onError: (failure) async {
+        _failure = failure;
+        if (failure is OnboardingFailure) {
+          _setStatus(AuthStatus.onboardingRequired);
+        } else {
+          _setStatus(AuthStatus.unauthenticated);
+        }
+        _setLoading(false);
+      },
+    );
+  }
+
+  // =========================================================================
+  // 📧 Vérification Email
+  // =========================================================================
+
+  Future<bool> verifyEmail({required String code}) async {
+    if (_pendingUserId == null) return false;
 
     _setLoading(true);
-    _setError(null);
+    _failure = null;
 
-    try {
-      final result = await authService.verifyEmail(
-        userId: _pendingUserId!,
-        code: code,
-      );
+    final result = await _authRepository.verifyEmail(
+      userId: _pendingUserId!,
+      code: code,
+    );
 
-      if (result is Failure) {
-        _setError(result.errorMessage);
-        return;
-      }
+    bool success = false;
+    await result.fold<Future<void>>(
+      onSuccess: (authResponse) async {
+        success = true;
+        await _handleAuthSuccess(authResponse);
+      },
+      onError: (failure) async {
+        _failure = failure;
+        _setLoading(false);
+      },
+    );
 
-      final data = result.data ?? <String, dynamic>{};
-      await _persistTokensFromMap(data);
-
-      final userMap = data['user'] is Map<String, dynamic>
-          ? data['user'] as Map<String, dynamic>
-          : (data['data'] is Map<String, dynamic>
-              ? data['data'] as Map<String, dynamic>
-              : null);
-      if (userMap != null) {
-        _user = _tryParseUser(userMap);
-      }
-
-      final nextStep = data['next_step'] as String?;
-      if (nextStep == 'onboarding_info') {
-        _missingStep = 'onboarding_info';
-        _isAuthenticated = false;
-      } else {
-        _missingStep = null;
-        _isAuthenticated = true;
-        /*if (_user != null) {
-          await oneSignalService.loginWithUser(_user!.id.toString());
-        }*/
-      }
-    } catch (e) {
-      _setError(e.toString());
-    } finally {
-      _setLoading(false);
-    }
+    return success;
   }
 
-  Future<void> resendVerification() async {
-    if (_pendingUserId == null) return;
+  Future<bool> resendVerificationCode() async {
+    if (_pendingUserId == null) return false;
+
     _setLoading(true);
-    _setError(null);
-    try {
-      final result =
-          await authService.resendVerification(userId: _pendingUserId!);
-      if (result is Failure) {
-        _setError(result.errorMessage);
-      }
-    } catch (e) {
-      _setError(e.toString());
-    } finally {
-      _setLoading(false);
-    }
+    _failure = null;
+
+    final result = await _authRepository.resendVerificationCode(
+      _pendingUserId!,
+    );
+
+    bool success = false;
+    await result.fold<Future<void>>(
+      onSuccess: (_) async {
+        success = true;
+        _setLoading(false);
+      },
+      onError: (failure) async {
+        _failure = failure;
+        _setLoading(false);
+      },
+    );
+
+    return success;
   }
 
-  // ─── Password reset ──────────────────────────────────────────────────────
+  // =========================================================================
+  // 🔑 Mot de passe
+  // =========================================================================
 
-  Future<void> forgotPassword({required String email}) async {
+  Future<bool> forgotPassword(String email) async {
     _setLoading(true);
-    _setError(null);
-    try {
-      final result = await authService.forgotPassword(email: email);
-      if (result is Failure) {
-        _setError(result.errorMessage);
-      }
-    } catch (e) {
-      _setError(e.toString());
-    } finally {
-      _setLoading(false);
-    }
+    _failure = null;
+
+    final result = await _authRepository.forgotPassword(email);
+
+    bool success = false;
+    await result.fold<Future<void>>(
+      onSuccess: (_) async {
+        success = true;
+        _setLoading(false);
+      },
+      onError: (failure) async {
+        _failure = failure;
+        _setLoading(false);
+      },
+    );
+
+    return success;
   }
 
-  Future<void> resetPassword({
+  Future<bool> resetPassword({
     required String token,
     required String email,
     required String password,
-    required String passwordConfirmation,
   }) async {
     _setLoading(true);
-    _setError(null);
-    try {
-      final result = await authService.resetPassword(
-        token: token,
-        email: email,
-        password: password,
-        passwordConfirmation: passwordConfirmation,
-      );
-      if (result is Failure) {
-        _setError(result.errorMessage);
-      }
-    } catch (e) {
-      _setError(e.toString());
-    } finally {
-      _setLoading(false);
-    }
+    _failure = null;
+
+    final result = await _authRepository.resetPassword(
+      token: token,
+      email: email,
+      password: password,
+    );
+
+    bool success = false;
+    await result.fold<Future<void>>(
+      onSuccess: (_) async {
+        success = true;
+        _setLoading(false);
+      },
+      onError: (failure) async {
+        _failure = failure;
+        _setLoading(false);
+      },
+    );
+
+    return success;
   }
 
-  // ─── Logout / refresh ────────────────────────────────────────────────────
+  Future<bool> changePassword({
+    required String oldPassword,
+    required String newPassword,
+  }) async {
+    _setLoading(true);
+    _failure = null;
+
+    final result = await _authRepository.changePassword(
+      oldPassword: oldPassword,
+      newPassword: newPassword,
+    );
+
+    bool success = false;
+    await result.fold<Future<void>>(
+      onSuccess: (_) async {
+        success = true;
+        _setLoading(false);
+      },
+      onError: (failure) async {
+        _failure = failure;
+        _setLoading(false);
+      },
+    );
+
+    return success;
+  }
+
+  // =========================================================================
+  // 🔢 PIN
+  // =========================================================================
+
+  Future<bool> setupPin(String pin) async {
+    _setLoading(true);
+    _failure = null;
+
+    final result = await _authRepository.setupPin(pin);
+
+    bool success = false;
+    await result.fold<Future<void>>(
+      onSuccess: (_) async {
+        success = true;
+        _user = _user?.copyWith(isPinSet: true);
+        _setLoading(false);
+      },
+      onError: (failure) async {
+        _failure = failure;
+        _setLoading(false);
+      },
+    );
+
+    return success;
+  }
+
+  Future<bool> verifyPin(String pin) async {
+    _setLoading(true);
+    _failure = null;
+
+    final result = await _authRepository.verifyPin(pin);
+
+    bool success = false;
+    await result.fold<Future<void>>(
+      onSuccess: (token) async {
+        _pinSessionToken = token;
+        success = true;
+        _setLoading(false);
+      },
+      onError: (failure) async {
+        _failure = failure;
+        _setLoading(false);
+      },
+    );
+
+    return success;
+  }
+
+  void clearPinSession() {
+    _pinSessionToken = null;
+    notifyListeners();
+  }
+
+  // =========================================================================
+  // 👤 Profil
+  // =========================================================================
+
+  Future<bool> refreshProfile() async {
+    final result = await _authRepository.getProfile();
+
+    bool success = false;
+    await result.fold<Future<void>>(
+      onSuccess: (user) async {
+        _user = user;
+        success = true;
+        notifyListeners();
+      },
+      onError: (_) async {},
+    );
+
+    return success;
+  }
+
+  Future<bool> updateProfile({
+    String? firstName,
+    String? lastName,
+    String? phone,
+  }) async {
+    _setLoading(true);
+    _failure = null;
+
+    final result = await _authRepository.updateProfile(
+      firstName: firstName,
+      lastName: lastName,
+      phone: phone,
+    );
+
+    bool success = false;
+    await result.fold<Future<void>>(
+      onSuccess: (user) async {
+        _user = user;
+        success = true;
+        _setLoading(false);
+      },
+      onError: (failure) async {
+        _failure = failure;
+        _setLoading(false);
+      },
+    );
+
+    return success;
+  }
+
+  // =========================================================================
+  // 🚪 Logout
+  // =========================================================================
 
   Future<void> logout() async {
     _setLoading(true);
-    try {
-      await authService.logout();
-    } catch (_) {
-      // Best-effort: clear local state regardless of server outcome.
-    }
-    await oneSignalService.logout();
+
+    final refreshToken = await _secureStorage.getRefreshToken();
+    await _authRepository.logout(refreshToken: refreshToken);
+
+    await _secureStorage.clearAll();
+    await _storage.clearAll();
+
+    _oneSignalService.logout();
 
     _user = null;
-    _isAuthenticated = false;
-    _missingStep = null;
+    _pinSessionToken = null;
     _pendingUserId = null;
-    _setError(null);
+    _failure = null;
+    _setStatus(AuthStatus.unauthenticated);
     _setLoading(false);
   }
 
-  /// Re-fetches /me and refreshes the cached user.
-  Future<void> refreshUser() async {
-    try {
-      final result = await authService.getProfile();
-      if (result is Success<UserModel>) {
-        _user = result.data;
-        notifyListeners();
+  // =========================================================================
+  // 🛠️ Helpers internes
+  // =========================================================================
+
+  Future<void> _handleAuthSuccess(AuthResponse authResponse) async {
+    if (authResponse.accessToken != null) {
+      await _secureStorage.saveAccessToken(authResponse.accessToken!);
+    }
+    if (authResponse.refreshToken != null) {
+      await _secureStorage.saveRefreshToken(authResponse.refreshToken!);
+    }
+
+    await _storage.setLoggedIn(true);
+    if (authResponse.user != null) {
+      await _storage.setUserId(authResponse.user!.id);
+      await _storage.setUserRole(authResponse.user!.role);
+      await _storage.setUserEmail(authResponse.user!.email);
+      await _storage.setEmailVerified(authResponse.user!.isEmailVerified);
+      await _storage.setSetupCompleted(authResponse.user!.isSetupCompleted);
+      await _storage.setPinSet(authResponse.user!.isPinSet);
+      if (authResponse.user!.clinicId != null) {
+        await _storage.setClinicId(authResponse.user!.clinicId!);
       }
-    } catch (e) {
-      debugPrint('Failed to refresh user profile: $e');
+      if (authResponse.user!.supplierId != null) {
+        await _storage.setSupplierId(authResponse.user!.supplierId!);
+      }
     }
+
+    _user = authResponse.user;
+
+    if (_user != null &&
+        _user!.isEmailVerified &&
+        _user!.isSetupCompleted) {
+      _oneSignalService.login(_user!.id);
+      _setStatus(AuthStatus.authenticated);
+    } else if (_user != null && !_user!.isEmailVerified) {
+      _setStatus(AuthStatus.emailVerificationRequired);
+    } else if (_user != null && !_user!.isSetupCompleted) {
+      _setStatus(AuthStatus.onboardingRequired);
+    } else {
+      _setStatus(AuthStatus.authenticated);
+    }
+
+    _setLoading(false);
   }
 
-  /// Called by the onboarding flow once it has gathered the missing info.
-  void completeOnboarding() {
-    _missingStep = null;
-    _isAuthenticated = true;
+  void _setStatus(AuthStatus status) {
+    _status = status;
     notifyListeners();
   }
 
-  // ─── Helpers ─────────────────────────────────────────────────────────────
-
-  void _setLoading(bool value) {
-    _isLoading = value;
+  void _setLoading(bool loading) {
+    _isLoading = loading;
     notifyListeners();
   }
 
-  void _setError(String? message) {
-    _errorMessage = message;
-  }
-
-  /// Stores access/refresh tokens found in [map] into secure storage.
-  Future<void> _persistTokensFromMap(Map<String, dynamic> map) async {
-    final accessToken = _readString(map, 'access_token');
-    final refreshToken = _readString(map, 'refresh_token');
-    final userId = _readString(map, 'user_id');
-    if (accessToken != null) {
-      await secureStorageService.save(
-          SecureStorageService.accessToken, accessToken);
-    }
-    if (refreshToken != null) {
-      await secureStorageService.save(
-          SecureStorageService.refreshToken, refreshToken);
-    }
-    if (userId != null) {
-      await secureStorageService.save(SecureStorageService.userId, userId);
-    }
-  }
-
-  UserModel? _tryParseUser(Map<String, dynamic> json) {
-    try {
-      return UserModel.fromJson(json);
-    } catch (_) {
-      return null;
-    }
-  }
-
-  String? _readString(Map<String, dynamic> map, String key) {
-    final value = map[key];
-    if (value == null) return null;
-    return value.toString();
+  void clearFailure() {
+    _failure = null;
+    notifyListeners();
   }
 }

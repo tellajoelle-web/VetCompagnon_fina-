@@ -1,149 +1,148 @@
-import 'package:dio/dio.dart';
-import 'package:flutter/foundation.dart';
-
-import 'package:vetcompagnon/config/app_config.dart';
-import 'package:vetcompagnon/core/constants/api_endpoints.dart';
-import 'package:vetcompagnon/core/storage/secure_storage_service.dart';
-
-/// Intercepteur d'authentification.
+/// Interceptor d'authentification pour Dio.
 ///
-/// - Injecte le `Authorization: Bearer <token>` et `Accept-Language: fr`
-///   sur chaque requête sortante.
-/// - Sur une erreur 401, tente un rafraîchissement silencieux via le
-///   refresh token. Les requêtes concurrentes sont mises en file d'attente
-///   et rejouées une fois le nouveau token obtenu.
-/// - En cas d'échec du rafraîchissement, déclenche [onLogout].
+/// Gère automatiquement :
+/// - L'injection du Bearer Token dans les requêtes
+/// - Le refresh automatique du token lors d'un 401
+/// - La déconnexion automatique si le refresh échoue
+library;
+
+import 'dart:async';
+
+import 'package:dio/dio.dart';
+
+import '../../services/auth_service.dart';
+import '../errors/exceptions.dart';
+
+/// Interceptor de gestion automatique des tokens JWT.
+///
+/// ✅ Utilise [IAuthService] (interface) au lieu de [AuthService] (classe)
+/// pour éviter la dépendance circulaire avec [ApiClient].
 class AuthInterceptor extends Interceptor {
-  AuthInterceptor(this._storage, {this.onLogout});
-
-  final SecureStorageService _storage;
-  final Future<void> Function()? onLogout;
-
+  final IAuthService _authService;
   bool _isRefreshing = false;
-  final List<_QueuedRequest> _retryQueue = [];
+  final List<Function> _refreshQueue = [];
+
+  AuthInterceptor(this._authService);
 
   @override
-  void onRequest(RequestOptions options, RequestInterceptorHandler handler) async {
-    final token = await _storage.get(SecureStorageService.accessToken);
-    if (token != null && token.isNotEmpty) {
+  void onRequest(
+      RequestOptions options,
+      RequestInterceptorHandler handler,
+      ) async {
+    // Ne pas ajouter le token pour les routes publiques
+    const publicRoutes = [
+      '/auth/login',
+      '/auth/register',
+      '/auth/refresh',
+      '/auth/forgot-password',
+      '/auth/reset-password',
+      '/auth/verify-email',
+      '/auth/resend-verification',
+      '/auth/google',
+    ];
+
+    final isPublicRoute = publicRoutes.any(
+          (route) => options.path.contains(route),
+    );
+
+    if (isPublicRoute) {
+      handler.next(options);
+      return;
+    }
+
+    // Récupère le token
+    final token = await _authService.getAccessToken();
+
+    if (token != null) {
       options.headers['Authorization'] = 'Bearer $token';
     }
-    options.headers['Accept-Language'] = 'fr';
+
     handler.next(options);
   }
 
   @override
-  void onError(DioException err, ErrorInterceptorHandler handler) async {
-    // On ne traite que les 401.
-    if (err.response?.statusCode != 401) {
+  void onError(
+      DioException err,
+      ErrorInterceptorHandler handler,
+      ) async {
+    // Vérifie si c'est une erreur 401 (token expiré)
+    if (err.response?.statusCode == 401 &&
+        err.error is! TokenExpiredException) {
+      // Évite les refresh multiples simultanés
+      if (_isRefreshing) {
+        _refreshQueue.add(() => _retryRequest(err, handler));
+        return;
+      }
+
+      _isRefreshing = true;
+
+      try {
+        // Tente de refresh le token
+        final success = await _authService.refreshToken();
+
+        if (success) {
+          _isRefreshing = false;
+
+          // Réessaie la requête originale
+          await _retryRequest(err, handler);
+
+          // Exécute la queue de requêtes en attente
+          for (final callback in _refreshQueue) {
+            callback();
+          }
+          _refreshQueue.clear();
+        } else {
+          _isRefreshing = false;
+          _refreshQueue.clear();
+
+          // Refresh échoué → déconnexion
+          await _authService.logout();
+          handler.reject(
+            DioException(
+              requestOptions: err.requestOptions,
+              error: const TokenExpiredException(),
+              type: DioExceptionType.badResponse,
+            ),
+          );
+        }
+      } catch (e) {
+        _isRefreshing = false;
+        _refreshQueue.clear();
+
+        // Erreur lors du refresh → déconnexion
+        await _authService.logout();
+        handler.reject(
+          DioException(
+            requestOptions: err.requestOptions,
+            error: const TokenExpiredException(),
+            type: DioExceptionType.badResponse,
+          ),
+        );
+      }
+    } else {
       handler.next(err);
-      return;
     }
+  }
 
-    // Si l'erreur vient du refresh lui-même, on déconnecte.
-    if (err.requestOptions.path.contains(ApiEndpoints.refresh)) {
-      await _forceLogout();
-      handler.next(err);
-      return;
-    }
-
-    // Si un rafraîchissement est déjà en cours, on met la requête en file.
-    if (_isRefreshing) {
-      _retryQueue.add(_QueuedRequest(err.requestOptions, handler));
-      return;
-    }
-
-    _isRefreshing = true;
-    final newToken = await _tryRefresh();
+  /// Réessaie une requête avec le nouveau token.
+  Future<void> _retryRequest(
+      DioException err,
+      ErrorInterceptorHandler handler,
+      ) async {
+    final newToken = await _authService.getAccessToken();
 
     if (newToken != null) {
-      // Rejoue la requête ayant échoué.
+      err.requestOptions.headers['Authorization'] = 'Bearer $newToken';
+
       try {
-        err.requestOptions.headers['Authorization'] = 'Bearer $newToken';
         final dio = Dio();
-        dio.options
-          ..baseUrl = AppConfig.baseUrl
-          ..connectTimeout = AppConfig.connectTimeout
-          ..receiveTimeout = AppConfig.receiveTimeout;
         final response = await dio.fetch(err.requestOptions);
         handler.resolve(response);
       } catch (e) {
         handler.next(err);
       }
-
-      // Rejoue les requêtes en attente.
-      final queue = List<_QueuedRequest>.from(_retryQueue);
-      _retryQueue.clear();
-      for (final req in queue) {
-        req.options.headers['Authorization'] = 'Bearer $newToken';
-        try {
-          final dio = Dio();
-          dio.options.baseUrl = AppConfig.baseUrl;
-          final response = await dio.fetch(req.options);
-          req.handler.resolve(response);
-        } catch (_) {
-          req.handler.next(err);
-        }
-      }
     } else {
-      // Échec du refresh : on rejette toutes les requêtes en attente.
-      final queue = List<_QueuedRequest>.from(_retryQueue);
-      _retryQueue.clear();
-      for (final req in queue) {
-        req.handler.next(err);
-      }
       handler.next(err);
     }
-
-    _isRefreshing = false;
   }
-
-  /// Tente de rafraîchir le token. Retourne le nouveau token ou `null`.
-  Future<String?> _tryRefresh() async {
-    try {
-      final refreshToken =
-          await _storage.get(SecureStorageService.refreshToken);
-      if (refreshToken == null) {
-        await _forceLogout();
-        return null;
-      }
-
-      final response = await Dio().post(
-        '${AppConfig.baseUrl}${AppConfig.apiPrefix}${ApiEndpoints.refresh}',
-        data: {'refresh_token': refreshToken},
-        options: Options(headers: {
-          'Accept': 'application/json',
-          'Content-Type': 'application/json',
-        }),
-      );
-
-      final data = response.data['data'];
-      final newToken = data['access_token'] as String?;
-      if (newToken == null) {
-        await _forceLogout();
-        return null;
-      }
-      await _storage.save(SecureStorageService.accessToken, newToken);
-      if (kDebugMode) {
-        debugPrint('[AuthInterceptor] Token rafraîchi avec succès.');
-      }
-      return newToken;
-    } catch (e) {
-      await _forceLogout();
-      return null;
-    }
-  }
-
-  Future<void> _forceLogout() async {
-    await _storage.clear();
-    await onLogout?.call();
-  }
-}
-
-/// Requête mise en attente pendant un rafraîchissement de token.
-class _QueuedRequest {
-  _QueuedRequest(this.options, this.handler);
-
-  final RequestOptions options;
-  final ErrorInterceptorHandler handler;
 }

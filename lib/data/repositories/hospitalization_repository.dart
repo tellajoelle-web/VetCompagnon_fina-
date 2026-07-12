@@ -1,132 +1,228 @@
+/// Repository de gestion des hospitalisations.
+library;
+
 import 'package:dio/dio.dart';
 
-import 'package:vetcompagnon/config/app_config.dart';
-import 'package:vetcompagnon/core/constants/api_endpoints.dart';
-import 'package:vetcompagnon/core/utils/result.dart';
-import 'package:vetcompagnon/data/models/hospitalization_model.dart';
+import '../../core/errors/exceptions.dart';
+import '../../core/errors/failures.dart';
+import '../../core/network/api_client.dart';
+import '../../core/utils/result.dart';
+import '../models/accounting_model.dart';
+import '../models/hospitalization_model.dart';
 
+/// Repository de gestion des hospitalisations.
 class HospitalizationRepository {
-  final Dio _dio;
-  HospitalizationRepository(this._dio);
+  final ApiClient _apiClient;
 
-  String _url(String e) => '${AppConfig.baseUrl}${AppConfig.apiPrefix}$e';
-  String _id(String e, String id) => e.replaceAll('{id}', id);
+  HospitalizationRepository({required ApiClient apiClient})
+      : _apiClient = apiClient;
 
-  String _msg(DioException e, String fallback) {
-    final data = e.response?.data;
-    if (data is Map && data['message'] is String) return data['message'];
-    return e.message ?? fallback;
-  }
+  // =========================================================================
+  // 🏥 Hospitalisations VET/SUPERVISOR
+  // =========================================================================
 
-  /// GET /hospitalizations?status= — Dashboard des hospitalisés actifs.
-  Future<Result<List<HospitalizationModel>>> getHospitalizations({String? status}) async {
+  /// Admet un animal en hospitalisation (VET/SUPERVISOR).
+  Future<Result<HospitalizationModel>> admitAnimal({
+    required String appointmentId,
+    required HospitalizationAdmissionData data,
+  }) async {
     try {
-      final qp = <String, dynamic>{};
-      if (status != null) qp['status'] = status;
-      final res = await _dio.get(_url(ApiEndpoints.hospitalizations), queryParameters: qp.isNotEmpty ? qp : null);
-      final data = res.data['data'];
-      final list = data is Map ? (data['hospitalizations'] as List? ?? []) : (data as List? ?? []);
-      return Result.success(list.map((e) => HospitalizationModel.fromJson(e as Map<String, dynamic>)).toList());
+      final response = await _apiClient.post<Map<String, dynamic>>(
+        '/appointments/$appointmentId/hospitalizations',
+        data: data.toJson(),
+      );
+
+      final responseData = response.data?['data'] as Map<String, dynamic>? ?? {};
+      final hospitalizationData =
+          responseData['hospitalization'] as Map<String, dynamic>? ?? {};
+      return Result.success(HospitalizationModel.fromJson(hospitalizationData));
     } on DioException catch (e) {
-      return Result.failure(_msg(e, 'Erreur'), e.response?.statusCode);
+      return Result.error(_mapDioError(e));
+    } catch (e) {
+      return Result.error(_mapGenericError(e));
     }
   }
 
-  /// GET /hospitalizations/{id} — Détail avec logs.
+  /// Enregistre un relevé de constantes (VET/SUPERVISOR/SELLER).
+  Future<Result<HospitalizationLogModel>> recordLog({
+    required String hospitalizationId,
+    required HospitalizationLogData data,
+  }) async {
+    try {
+      final response = await _apiClient.post<Map<String, dynamic>>(
+        '/hospitalizations/$hospitalizationId/logs',
+        data: data.toJson(),
+      );
+
+      final responseData = response.data?['data'] as Map<String, dynamic>? ?? {};
+      final logData = responseData['log'] as Map<String, dynamic>? ?? {};
+      return Result.success(HospitalizationLogModel.fromJson(logData));
+    } on DioException catch (e) {
+      return Result.error(_mapDioError(e));
+    } catch (e) {
+      return Result.error(_mapGenericError(e));
+    }
+  }
+
+  /// Liste les hospitalisations actives (VET/SUPERVISOR/SELLER).
+  Future<Result<List<HospitalizationModel>>> listHospitalizations({
+    String? status,
+  }) async {
+    try {
+      final response = await _apiClient.get<Map<String, dynamic>>(
+        '/hospitalizations',
+        queryParameters: status != null ? {'status': status} : null,
+      );
+
+      final data = response.data?['data'] as Map<String, dynamic>? ?? {};
+      final hospitalizations = (data['hospitalizations'] as List<dynamic>?)
+          ?.map(
+            (e) =>
+            HospitalizationModel.fromJson(e as Map<String, dynamic>),
+      )
+          .toList() ??
+          [];
+
+      return Result.success(hospitalizations);
+    } on DioException catch (e) {
+      return Result.error(_mapDioError(e));
+    } catch (e) {
+      return Result.error(_mapGenericError(e));
+    }
+  }
+
+  /// Détail d'une hospitalisation (VET/SUPERVISOR/SELLER).
   Future<Result<HospitalizationModel>> getHospitalization(String id) async {
     try {
-      final res = await _dio.get(_url(_id(ApiEndpoints.hospitalizationDetail, id)));
-      final data = res.data['data'];
-      final hosp = data is Map ? data['hospitalization'] ?? data : data;
-      return Result.success(HospitalizationModel.fromJson(hosp as Map<String, dynamic>));
+      final response = await _apiClient.get<Map<String, dynamic>>(
+        '/hospitalizations/$id',
+      );
+
+      final data = response.data?['data'] as Map<String, dynamic>? ?? {};
+      final hospitalizationData =
+          data['hospitalization'] as Map<String, dynamic>? ?? {};
+      return Result.success(
+        HospitalizationModel.fromJson(hospitalizationData),
+      );
     } on DioException catch (e) {
-      return Result.failure(_msg(e, 'Erreur'), e.response?.statusCode);
+      return Result.error(_mapDioError(e));
+    } catch (e) {
+      return Result.error(_mapGenericError(e));
     }
   }
 
-  /// POST /appointments/{appointmentId}/hospitalizations — Admet un animal.
-  Future<Result<Map<String, dynamic>>> admitAnimal({
-    required String appointmentId,
-    required String admissionReason,
-    required String cageNumber,
-    String? responsibleVetId,
+  /// Enregistre la sortie clinique (VET/SUPERVISOR).
+  Future<Result<HospitalizationModel>> discharge({
+    required String id,
+    required HospitalizationDischargeData data,
   }) async {
     try {
-      final endpoint = ApiEndpoints.admitAnimal.replaceAll('{appointmentId}', appointmentId);
-      final res = await _dio.post(_url(endpoint), data: {
-        'admission_reason': admissionReason,
-        'cage_number': cageNumber,
-        if (responsibleVetId != null) 'responsible_vet_id': responsibleVetId,
-      });
-      final data = res.data['data'];
-      return Result.success(data is Map ? Map<String, dynamic>.from(data) : {});
+      final response = await _apiClient.patch<Map<String, dynamic>>(
+        '/hospitalizations/$id/discharge',
+        data: data.toJson(),
+      );
+
+      final responseData = response.data?['data'] as Map<String, dynamic>? ?? {};
+      final hospitalizationData =
+          responseData['hospitalization'] as Map<String, dynamic>? ?? {};
+      return Result.success(
+        HospitalizationModel.fromJson(hospitalizationData),
+      );
     } on DioException catch (e) {
-      return Result.failure(_msg(e, 'Erreur admission'), e.response?.statusCode);
+      return Result.error(_mapDioError(e));
+    } catch (e) {
+      return Result.error(_mapGenericError(e));
     }
   }
 
-  /// POST /hospitalizations/{id}/logs — Ajoute un relevé de constantes.
-  Future<Result<Map<String, dynamic>>> addLog(String id, {
-    double? weight, double? temperature, int? heartRate, int? respiratoryRate,
-    String? appetite, String? behavior, String? urination, String? defecation,
-    String? treatmentsGiven, String? observations,
+  /// Facture le séjour d'hospitalisation (VET/SUPERVISOR).
+  ///
+  /// Génère automatiquement une facture PAID.
+  Future<Result<AccountingDocumentModel>> billHospitalization({
+    required String id,
+    required HospitalizationBillData data,
   }) async {
     try {
-      final res = await _dio.post(_url('${_id(ApiEndpoints.hospitalizationDetail, id)}/logs'), data: {
-        if (weight != null) 'weight': weight,
-        if (temperature != null) 'temperature': temperature,
-        if (heartRate != null) 'heart_rate': heartRate,
-        if (respiratoryRate != null) 'respiratory_rate': respiratoryRate,
-        if (appetite != null) 'appetite': appetite,
-        if (behavior != null) 'behavior': behavior,
-        if (urination != null) 'urination': urination,
-        if (defecation != null) 'defecation': defecation,
-        if (treatmentsGiven != null) 'treatments_given': treatmentsGiven,
-        if (observations != null) 'observations': observations,
-      });
-      final data = res.data['data'];
-      return Result.success(data is Map ? Map<String, dynamic>.from(data) : {});
+      final response = await _apiClient.post<Map<String, dynamic>>(
+        '/hospitalizations/$id/bill',
+        data: data.toJson(),
+      );
+
+      final responseData = response.data?['data'] as Map<String, dynamic>? ?? {};
+      final invoiceData =
+          responseData['invoice'] as Map<String, dynamic>? ?? {};
+      return Result.success(AccountingDocumentModel.fromJson(invoiceData));
     } on DioException catch (e) {
-      return Result.failure(_msg(e, 'Erreur log'), e.response?.statusCode);
+      return Result.error(_mapDioError(e));
+    } catch (e) {
+      return Result.error(_mapGenericError(e));
     }
   }
 
-  /// PATCH /hospitalizations/{id}/discharge — Sortie clinique.
-  Future<Result<Map<String, dynamic>>> discharge(String id, {
-    required String dischargeSummary,
-    required String dischargeInstructions,
-  }) async {
+  // =========================================================================
+  // 🏥 Hospitalisations CLIENT
+  // =========================================================================
+
+  /// Liste les hospitalisations de mes animaux (CLIENT).
+  Future<Result<List<HospitalizationModel>>> listMyHospitalizations() async {
     try {
-      final res = await _dio.patch(_url('${_id(ApiEndpoints.hospitalizationDetail, id)}/discharge'), data: {
-        'status': 'DISCHARGED',
-        'discharge_summary': dischargeSummary,
-        'discharge_instructions': dischargeInstructions,
-      });
-      final data = res.data['data'];
-      return Result.success(data is Map ? Map<String, dynamic>.from(data) : {});
+      final response = await _apiClient.get<Map<String, dynamic>>(
+        '/me/hospitalizations',
+      );
+
+      final data = response.data?['data'] as Map<String, dynamic>? ?? {};
+      final hospitalizations = (data['hospitalizations'] as List<dynamic>?)
+          ?.map(
+            (e) =>
+            HospitalizationModel.fromJson(e as Map<String, dynamic>),
+      )
+          .toList() ??
+          [];
+
+      return Result.success(hospitalizations);
     } on DioException catch (e) {
-      return Result.failure(_msg(e, 'Erreur sortie'), e.response?.statusCode);
+      return Result.error(_mapDioError(e));
+    } catch (e) {
+      return Result.error(_mapGenericError(e));
     }
   }
 
-  /// POST /hospitalizations/{id}/bill — Facture le séjour.
-  Future<Result<Map<String, dynamic>>> billStay(String id, {
-    required double pricePerNight,
-    required double treatmentCharges,
-    String paymentMethod = 'CASH',
-    String? notes,
-  }) async {
+  /// Détail d'une hospitalisation (CLIENT — sécurisé).
+  Future<Result<HospitalizationModel>> getMyHospitalization(String id) async {
     try {
-      final res = await _dio.post(_url('${_id(ApiEndpoints.hospitalizationDetail, id)}/bill'), data: {
-        'price_per_night': pricePerNight,
-        'treatment_charges': treatmentCharges,
-        'payment_method': paymentMethod,
-        if (notes != null) 'notes': notes,
-      });
-      final data = res.data['data'];
-      return Result.success(data is Map ? Map<String, dynamic>.from(data) : {});
+      final response = await _apiClient.get<Map<String, dynamic>>(
+        '/me/hospitalizations/$id',
+      );
+
+      final data = response.data?['data'] as Map<String, dynamic>? ?? {};
+      final hospitalizationData =
+          data['hospitalization'] as Map<String, dynamic>? ?? {};
+      return Result.success(
+        HospitalizationModel.fromJson(hospitalizationData),
+      );
     } on DioException catch (e) {
-      return Result.failure(_msg(e, 'Erreur facturation'), e.response?.statusCode);
+      return Result.error(_mapDioError(e));
+    } catch (e) {
+      return Result.error(_mapGenericError(e));
     }
   }
+
+  // =========================================================================
+  // 🛠️ Helpers
+  // =========================================================================
+
+  Failure _mapDioError(DioException e) {
+    final error = e.error;
+    if (error is ValidationException) {
+      return ValidationFailure(message: error.message, errors: error.errors);
+    }
+    if (error is NotFoundException) return const NotFoundFailure();
+    if (error is ForbiddenException) return const ForbiddenFailure();
+    if (error is ServerException) {
+      return ServerFailure(message: error.message, statusCode: error.statusCode);
+    }
+    return ServerFailure(message: e.message ?? 'Erreur inconnue');
+  }
+
+  Failure _mapGenericError(Object e) => ServerFailure(message: e.toString());
 }

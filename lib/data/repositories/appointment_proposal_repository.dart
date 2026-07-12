@@ -1,83 +1,147 @@
+/// Repository de gestion des propositions de rendez-vous.
+library;
+
 import 'package:dio/dio.dart';
-import 'package:vetcompagnon/config/app_config.dart';
-import 'package:vetcompagnon/core/constants/api_endpoints.dart';
-import 'package:vetcompagnon/core/utils/result.dart';
-import 'package:vetcompagnon/data/models/appointment_proposal_model.dart';
 
+import '../../core/errors/exceptions.dart';
+import '../../core/errors/failures.dart';
+import '../../core/network/api_client.dart';
+import '../../core/utils/result.dart';
+import '../models/appointment_model.dart';
+import '../models/appointment_proposal_model.dart';
+
+/// Repository de gestion des propositions de rendez-vous.
 class AppointmentProposalRepository {
-  final Dio _dio;
-  AppointmentProposalRepository(this._dio);
+  final ApiClient _apiClient;
 
-  String _url(String e) => '${AppConfig.baseUrl}${AppConfig.apiPrefix}$e';
-  String _id(String e, String id) => e.replaceAll('{id}', id);
+  AppointmentProposalRepository({required ApiClient apiClient})
+      : _apiClient = apiClient;
 
-  // GET /clinic/appointment-proposals?status= → List<AppointmentProposal>
-  Future<Result<List<AppointmentProposal>>> getProposals({
-    String? status,
-  }) async {
+  /// Soumet une proposition de RDV (CLIENT).
+  Future<Result<AppointmentProposalModel>> submitProposal(
+      ProposalFormData data,
+      ) async {
     try {
-      final qp = <String, dynamic>{};
-      if (status != null && status.isNotEmpty) qp['status'] = status;
-      final res = await _dio.get(
-        _url(ApiEndpoints.clinicProposals),
-        queryParameters: qp.isNotEmpty ? qp : null,
+      final response = await _apiClient.post<Map<String, dynamic>>(
+        '/appointment-proposals',
+        data: data.toJson(),
       );
-      final data = res.data['data'];
-      final list = data is Map
-          ? (data['appointment_proposals'] as List? ??
-              data['proposals'] as List? ??
-              [])
-          : (data as List? ?? []);
-      return Result.success(
-        list
-            .map((e) => AppointmentProposal.fromJson(e as Map<String, dynamic>))
-            .toList(),
-      );
+
+      final responseData = response.data?['data'] as Map<String, dynamic>? ?? {};
+      final proposalData =
+          responseData['proposal'] as Map<String, dynamic>? ?? {};
+      return Result.success(AppointmentProposalModel.fromJson(proposalData));
     } on DioException catch (e) {
-      final msg = (e.response?.data is Map
-              ? e.response?.data['message']
-              : null) ??
-          e.message ??
-          'Erreur';
-      return Result.failure(
-        msg is String ? msg : msg.toString(),
-        e.response?.statusCode,
-      );
+      return Result.error(_mapDioError(e));
     } catch (e) {
-      return Result.failure('Erreur: $e');
+      return Result.error(_mapGenericError(e));
     }
   }
 
-  // PATCH /clinic/appointment-proposals/{id}/respond {action, new_date?} → Map
-  // action: ACCEPT or RESCHEDULE
-  Future<Result<Map<String, dynamic>>> respondToProposal(
-    String id, {
-    required String action,
-    String? newDate,
+  /// Liste les propositions reçues (VET/SUPERVISOR).
+  Future<Result<List<AppointmentProposalModel>>> listProposals({
+    String? status,
   }) async {
     try {
-      final body = <String, dynamic>{'action': action};
-      if (newDate != null && newDate.isNotEmpty) body['new_date'] = newDate;
-      final res = await _dio.patch(
-        _url(_id(ApiEndpoints.respondProposal, id)),
-        data: body,
+      final response = await _apiClient.get<Map<String, dynamic>>(
+        '/clinic/appointment-proposals',
+        queryParameters: status != null ? {'status': status} : null,
       );
-      final data = res.data['data'];
+
+      final data = response.data?['data'] as Map<String, dynamic>? ?? {};
+      final proposals = (data['proposals'] as List<dynamic>?)
+          ?.map(
+            (e) => AppointmentProposalModel.fromJson(
+          e as Map<String, dynamic>,
+        ),
+      )
+          .toList() ??
+          [];
+
+      return Result.success(proposals);
+    } on DioException catch (e) {
+      return Result.error(_mapDioError(e));
+    } catch (e) {
+      return Result.error(_mapGenericError(e));
+    }
+  }
+
+  /// Répond à une proposition (VET/SUPERVISOR).
+  ///
+  /// Si [action] = 'ACCEPT', retourne le RDV créé.
+  /// Si [action] = 'RESCHEDULE', retourne la proposition mise à jour.
+  Future<Result<ProposalResponseResult>> respondToProposal({
+    required String proposalId,
+    required ProposalResponseData data,
+  }) async {
+    try {
+      final response = await _apiClient.patch<Map<String, dynamic>>(
+        '/clinic/appointment-proposals/$proposalId/respond',
+        data: data.toJson(),
+      );
+
+      final responseData = response.data?['data'] as Map<String, dynamic>? ?? {};
       return Result.success(
-        data is Map ? Map<String, dynamic>.from(data) : <String, dynamic>{},
+        ProposalResponseResult.fromJson(responseData, data.action),
       );
     } on DioException catch (e) {
-      final msg = (e.response?.data is Map
-              ? e.response?.data['message']
-              : null) ??
-          e.message ??
-          'Erreur';
-      return Result.failure(
-        msg is String ? msg : msg.toString(),
-        e.response?.statusCode,
-      );
+      return Result.error(_mapDioError(e));
     } catch (e) {
-      return Result.failure('Erreur: $e');
+      return Result.error(_mapGenericError(e));
+    }
+  }
+
+  // =========================================================================
+  // 🛠️ Helpers
+  // =========================================================================
+
+  Failure _mapDioError(DioException e) {
+    final error = e.error;
+    if (error is ValidationException) {
+      return ValidationFailure(message: error.message, errors: error.errors);
+    }
+    if (error is NotFoundException) return const NotFoundFailure();
+    if (error is ForbiddenException) return const ForbiddenFailure();
+    if (error is ServerException) {
+      return ServerFailure(message: error.message, statusCode: error.statusCode);
+    }
+    return ServerFailure(message: e.message ?? 'Erreur inconnue');
+  }
+
+  Failure _mapGenericError(Object e) => ServerFailure(message: e.toString());
+}
+
+/// Résultat de la réponse à une proposition.
+class ProposalResponseResult {
+  final String action; // ACCEPT ou RESCHEDULE
+  final AppointmentModel? appointment; // Si ACCEPT
+  final AppointmentProposalModel? proposal; // Si RESCHEDULE
+
+  const ProposalResponseResult({
+    required this.action,
+    this.appointment,
+    this.proposal,
+  });
+
+  factory ProposalResponseResult.fromJson(
+      Map<String, dynamic> json,
+      String action,
+      ) {
+    if (action == 'ACCEPT') {
+      final appointmentData =
+      json['appointment'] as Map<String, dynamic>?;
+      return ProposalResponseResult(
+        action: action,
+        appointment:
+        appointmentData != null ? AppointmentModel.fromJson(appointmentData) : null,
+      );
+    } else {
+      final proposalData = json['proposal'] as Map<String, dynamic>?;
+      return ProposalResponseResult(
+        action: action,
+        proposal:
+        proposalData != null ? AppointmentProposalModel.fromJson(proposalData) : null,
+      );
     }
   }
 }

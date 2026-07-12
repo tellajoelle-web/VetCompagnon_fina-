@@ -1,65 +1,101 @@
+/// Service de stockage sécurisé pour les tokens JWT et données sensibles.
+///
+/// Utilise `flutter_secure_storage` pour un chiffrement AES-256 natif
+/// (KeyStore Android / Keychain iOS).
+library;
+
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
+import '../../config/app_config.dart';
+
+/// Service de stockage sécurisé des tokens et données sensibles.
 class SecureStorageService {
-  static const _storage = FlutterSecureStorage(
-    aOptions: AndroidOptions(
-      encryptedSharedPreferences: true,
-    ),
-    iOptions: IOSOptions(
-      accessibility: KeychainAccessibility.first_unlock,
-    ),
-  );
+  final FlutterSecureStorage _storage;
 
-  // --- Keys ---
-  static const String accessToken = 'access_token';
-  static const String refreshToken = 'refresh_token';
-  static const String userId = 'user_id';
-  static const String userRole = 'user_role';
-  static const String pinSessionToken = 'pin_session_token';
-  static const String isPinSet = 'is_pin_set';
+  SecureStorageService({FlutterSecureStorage? storage})
+      : _storage = storage ??
+      const FlutterSecureStorage(
+        aOptions: AndroidOptions(encryptedSharedPreferences: true),
+        iOptions: IOSOptions(
+          accessibility: KeychainAccessibility.first_unlock_this_device,
+        ),
+      );
 
-  /// Saves a [value] under the given [key].
-  Future<void> save(String key, String value) async {
-    try {
-      await _storage.write(key: key, value: value);
-    } catch (e) {
-      // Silently fail — callers can check with get() afterwards.
-    }
+  // =========================================================================
+  // 🔐 Tokens d'authentification
+  // =========================================================================
+
+  /// Sauvegarde le token d'accès.
+  Future<void> saveAccessToken(String token) async {
+    await _storage.write(
+      key: AppConfig.keyAccessToken,
+      value: token,
+    );
   }
 
-  /// Reads the value for [key]. Returns `null` on error or if not found.
-  Future<String?> get(String key) async {
-    try {
-      return await _storage.read(key: key);
-    } catch (e) {
-      return null;
-    }
+  /// Récupère le token d'accès.
+  Future<String?> getAccessToken() async {
+    return await _storage.read(key: AppConfig.keyAccessToken);
   }
 
-  /// Deletes the entry for [key].
-  Future<void> remove(String key) async {
-    try {
-      await _storage.delete(key: key);
-    } catch (e) {
-      // Silently fail.
-    }
+  /// Supprime le token d'accès.
+  Future<void> deleteAccessToken() async {
+    await _storage.delete(key: AppConfig.keyAccessToken);
   }
 
-  /// Deletes **all** entries from secure storage.
-  Future<void> clear() async {
-    try {
-      await _storage.deleteAll();
-    } catch (e) {
-      // Silently fail.
-    }
+  /// Sauvegarde le refresh token.
+  Future<void> saveRefreshToken(String token) async {
+    await _storage.write(
+      key: AppConfig.keyRefreshToken,
+      value: token,
+    );
   }
 
-  /// Returns `true` when an entry for [key] exists.
-  Future<bool> has(String key) async {
-    try {
-      return await _storage.containsKey(key: key);
-    } catch (e) {
-      return false;
-    }
+  /// Récupère le refresh token.
+  Future<String?> getRefreshToken() async {
+    return await _storage.read(key: AppConfig.keyRefreshToken);
+  }
+
+  /// Supprime le refresh token.
+  Future<void> deleteRefreshToken() async {
+    await _storage.delete(key: AppConfig.keyRefreshToken);
+  }
+
+  /// Sauvegarde le token de session PIN.
+  Future<void> savePinSessionToken(String token) async {
+    await _storage.write(
+      key: AppConfig.keyPinSessionToken,
+      value: token,
+    );
+  }
+
+  /// Récupère le token de session PIN.
+  Future<String?> getPinSessionToken() async {
+    return await _storage.read(key: AppConfig.keyPinSessionToken);
+  }
+
+  /// Supprime le token de session PIN.
+  Future<void> deletePinSessionToken() async {
+    await _storage.delete(key: AppConfig.keyPinSessionToken);
+  }
+
+  // =========================================================================
+  // 🗑️ Nettoyage complet
+  // =========================================================================
+
+  /// Supprime toutes les données sensibles (déconnexion complète).
+  Future<void> clearAll() async {
+    await Future.wait([
+      deleteAccessToken(),
+      deleteRefreshToken(),
+      deletePinSessionToken(),
+    ]);
+  }
+
+  /// Vérifie si des tokens existent.
+  Future<bool> hasTokens() async {
+    final accessToken = await getAccessToken();
+    final refreshToken = await getRefreshToken();
+    return accessToken != null && refreshToken != null;
   }
 }

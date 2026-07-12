@@ -1,15 +1,18 @@
-import 'dart:async';
+/// Écran de splash — initialisation de l'application.
+///
+/// Vérifie l'état d'authentification au démarrage et redirige
+/// vers la bonne destination selon le statut.
+library;
 
 import 'package:flutter/material.dart';
-import 'package:flutter_animate/flutter_animate.dart';
 import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
 
-import 'package:vetcompagnon/core/theme/app_colors.dart';
-import 'package:vetcompagnon/core/theme/app_text_styles.dart';
-import 'package:vetcompagnon/providers/auth_provider.dart';
-import 'package:vetcompagnon/services/onesignal_service.dart';
+import '../../../config/app_routes.dart';
+import '../../../core/theme/app_colors.dart';
+import '../../../providers/auth_provider.dart';
 
+/// Écran de splash avec animation de logo.
 class SplashScreen extends StatefulWidget {
   const SplashScreen({super.key});
 
@@ -17,113 +20,161 @@ class SplashScreen extends StatefulWidget {
   State<SplashScreen> createState() => _SplashScreenState();
 }
 
-class _SplashScreenState extends State<SplashScreen> {
+class _SplashScreenState extends State<SplashScreen>
+    with SingleTickerProviderStateMixin {
+  late AnimationController _controller;
+  late Animation<double> _fadeAnimation;
+  late Animation<double> _scaleAnimation;
+
   @override
   void initState() {
     super.initState();
-    _initApp();
+
+    _controller = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 1500),
+    );
+
+    _fadeAnimation = Tween<double>(begin: 0.0, end: 1.0).animate(
+      CurvedAnimation(parent: _controller, curve: Curves.easeInOut),
+    );
+
+    _scaleAnimation = Tween<double>(begin: 0.5, end: 1.0).animate(
+      CurvedAnimation(parent: _controller, curve: Curves.elasticOut),
+    );
+
+    _controller.forward();
+
+    // Vérifie l'état d'auth après l'animation
+    Future.delayed(const Duration(milliseconds: 2000), _navigate);
   }
 
-  Future<void> _initApp() async {
-    // Initialisation OneSignal
-    /*try {
-      context.read<OneSignalService>().init();
-    } catch (_) {}*/
-
-    // Durée d'affichage du splash
-    await Future.delayed(const Duration(milliseconds: 1800));
+  Future<void> _navigate() async {
     if (!mounted) return;
 
-    // Vérification de l'authentification
-    final auth = context.read<AuthProvider>();
-    await auth.checkAuth();
+    final authProvider = context.read<AuthProvider>();
+    await authProvider.checkAuthStatus();
+
     if (!mounted) return;
 
-    // Navigation selon l'état
-    if (auth.missingStep == 'email_verification') {
-      context.go('/verify-email');
-    } else if (auth.missingStep == 'onboarding_info') {
-      context.go('/onboarding');
-    } else if (auth.isAuthenticated) {
-      context.go('/dashboard');
-    } else {
-      context.go('/login');
+    String destination;
+    switch (authProvider.status) {
+      case AuthStatus.authenticated:
+        destination = AppRoutes.dashboard;
+        break;
+      case AuthStatus.emailVerificationRequired:
+        destination = AppRoutes.verifyEmail;
+        break;
+      case AuthStatus.onboardingRequired:
+        destination = AppRoutes.onboarding;
+        break;
+      case AuthStatus.unauthenticated:
+      case AuthStatus.initial:
+      case AuthStatus.loading:
+        destination = AppRoutes.login;
+        break;
     }
+
+    context.go(destination);
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+
     return Scaffold(
-      backgroundColor: AppColors.primary,
-      body: Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Container(
-              width: 120,
-              height: 120,
-              decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(28),
-                boxShadow: [
-                  BoxShadow(
-                    color: Colors.black.withValues(alpha: 0.15),
-                    blurRadius: 20,
-                    offset: const Offset(0, 8),
+      body: Container(
+        width: double.infinity,
+        height: double.infinity,
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [
+              colorScheme.primaryContainer,
+              colorScheme.surface,
+            ],
+          ),
+        ),
+        child: Center(
+          child: AnimatedBuilder(
+            animation: _controller,
+            builder: (context, child) {
+              return FadeTransition(
+                opacity: _fadeAnimation,
+                child: ScaleTransition(
+                  scale: _scaleAnimation,
+                  child: child,
+                ),
+              );
+            },
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                // Logo
+                Container(
+                  width: 120,
+                  height: 120,
+                  decoration: BoxDecoration(
+                    color: colorScheme.primary,
+                    shape: BoxShape.circle,
+                    boxShadow: [
+                      BoxShadow(
+                        color: colorScheme.primary.withOpacity(0.3),
+                        blurRadius: 20,
+                        offset: const Offset(0, 10),
+                      ),
+                    ],
                   ),
-                ],
-              ),
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(28),
-                child: Image.asset(
-                  'assets/images/logo.png',
-                  fit: BoxFit.contain,
+                  child: const Icon(
+                    Icons.pets,
+                    size: 72,
+                    color: Colors.white,
+                  ),
                 ),
-              ),
-            )
-                .animate()
-                .fadeIn(duration: 600.ms)
-                .scale(
-                  begin: const Offset(0.5, 0.5),
-                  end: const Offset(1, 1),
-                  duration: 600.ms,
-                  curve: Curves.easeOutBack,
+                const SizedBox(height: 32),
+
+                // Titre
+                Text(
+                  'VetCompagnon',
+                  style: theme.textTheme.headlineLarge?.copyWith(
+                    color: colorScheme.primary,
+                    fontWeight: FontWeight.bold,
+                    letterSpacing: -0.5,
+                  ),
                 ),
-            const SizedBox(height: 24),
-            Text(
-              'VetCompagnon',
-              style: AppTextStyles.headlineLarge.copyWith(
-                color: Colors.white,
-                fontWeight: FontWeight.w700,
-                letterSpacing: -0.5,
-              ),
-            )
-                .animate()
-                .fadeIn(duration: 500.ms, delay: 300.ms)
-                .slideY(
-                  begin: 0.3,
-                  end: 0,
-                  duration: 500.ms,
-                  delay: 300.ms,
-                  curve: Curves.easeOut,
+                const SizedBox(height: 8),
+
+                // Sous-titre
+                Text(
+                  'Gestion de clinique vétérinaire',
+                  style: theme.textTheme.bodyLarge?.copyWith(
+                    color: colorScheme.onSurfaceVariant,
+                  ),
                 ),
-            const SizedBox(height: 8),
-            Text(
-              'Gestion de clinique vétérinaire',
-              style: AppTextStyles.bodyMedium.copyWith(
-                color: Colors.white.withValues(alpha: 0.85),
-              ),
-            )
-                .animate()
-                .fadeIn(duration: 500.ms, delay: 500.ms)
-                .slideY(
-                  begin: 0.3,
-                  end: 0,
-                  duration: 500.ms,
-                  delay: 500.ms,
-                  curve: Curves.easeOut,
+                const SizedBox(height: 48),
+
+                // Indicateur de chargement
+                SizedBox(
+                  width: 32,
+                  height: 32,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 3,
+                    valueColor: AlwaysStoppedAnimation<Color>(
+                      colorScheme.primary,
+                    ),
+                  ),
                 ),
-          ],
+              ],
+            ),
+          ),
         ),
       ),
     );

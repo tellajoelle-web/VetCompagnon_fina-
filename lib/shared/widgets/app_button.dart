@@ -1,102 +1,257 @@
-import 'package:flutter/material.dart';
-import 'package:vetcompagnon/core/theme/app_colors.dart';
+/// Boutons réutilisables Material 3 de l'application.
+///
+/// Fournit plusieurs variantes :
+/// - [AppButton.primary] : Bouton principal (CTA)
+/// - [AppButton.outlined] : Bouton avec bordure
+/// - [AppButton.text] : Bouton texte
+/// - [AppButton.icon] : Bouton avec icône
+/// - [AppButton.loading] : Bouton avec état de chargement
+library;
 
+import 'package:flutter/material.dart';
+
+import '../../core/theme/app_colors.dart';
+
+/// Style de bouton.
+enum AppButtonStyle { primary, outlined, text, danger }
+
+/// Bouton réutilisable Material 3.
 class AppButton extends StatelessWidget {
   final String text;
   final VoidCallback? onPressed;
+  final AppButtonStyle style;
   final bool isLoading;
-  final bool isOutlined;
-  final Color? color;
-  final Color? textColor;
+  final bool isExpanded;
   final IconData? icon;
-  final bool fullWidth;
-  final double height;
+  final double? height;
+  final EdgeInsets? padding;
+  final TextStyle? textStyle;
 
   const AppButton({
     super.key,
     required this.text,
     this.onPressed,
+    this.style = AppButtonStyle.primary,
     this.isLoading = false,
-    this.isOutlined = false,
-    this.color,
-    this.textColor,
+    this.isExpanded = false,
     this.icon,
-    this.fullWidth = true,
-    this.height = 50,
+    this.height,
+    this.padding,
+    this.textStyle,
+  });
+
+  /// Bouton principal (CTA).
+  factory AppButton.primary({
+    Key? key,
+    required String text,
+    VoidCallback? onPressed,
+    bool isLoading = false,
+    bool isExpanded = false,
+    IconData? icon,
+  }) {
+    return AppButton(
+      key: key,
+      text: text,
+      onPressed: onPressed,
+      style: AppButtonStyle.primary,
+      isLoading: isLoading,
+      isExpanded: isExpanded,
+      icon: icon,
+    );
+  }
+
+  /// Bouton avec bordure.
+  factory AppButton.outlined({
+    Key? key,
+    required String text,
+    VoidCallback? onPressed,
+    bool isLoading = false,
+    bool isExpanded = false,
+    IconData? icon,
+  }) {
+    return AppButton(
+      key: key,
+      text: text,
+      onPressed: onPressed,
+      style: AppButtonStyle.outlined,
+      isLoading: isLoading,
+      isExpanded: isExpanded,
+      icon: icon,
+    );
+  }
+
+  /// Bouton texte.
+  factory AppButton.text({
+    Key? key,
+    required String text,
+    VoidCallback? onPressed,
+    bool isLoading = false,
+    IconData? icon,
+  }) {
+    return AppButton(
+      key: key,
+      text: text,
+      onPressed: onPressed,
+      style: AppButtonStyle.text,
+      isLoading: isLoading,
+      icon: icon,
+    );
+  }
+
+  /// Bouton danger (rouge).
+  factory AppButton.danger({
+    Key? key,
+    required String text,
+    VoidCallback? onPressed,
+    bool isLoading = false,
+    bool isExpanded = false,
+    IconData? icon,
+  }) {
+    return AppButton(
+      key: key,
+      text: text,
+      onPressed: onPressed,
+      style: AppButtonStyle.danger,
+      isLoading: isLoading,
+      isExpanded: isExpanded,
+      icon: icon,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final effectiveOnPressed = isLoading ? null : onPressed;
+
+    Widget button;
+
+    switch (style) {
+      case AppButtonStyle.primary:
+        button = icon != null
+            ? FilledButton.icon(
+          onPressed: effectiveOnPressed,
+          icon: Icon(icon),
+          label: Text(text),
+        )
+            : FilledButton(
+          onPressed: effectiveOnPressed,
+          child: _buildContent(),
+        );
+        break;
+
+      case AppButtonStyle.outlined:
+        button = icon != null
+            ? OutlinedButton.icon(
+          onPressed: effectiveOnPressed,
+          icon: Icon(icon),
+          label: Text(text),
+        )
+            : OutlinedButton(
+          onPressed: effectiveOnPressed,
+          child: _buildContent(),
+        );
+        break;
+
+      case AppButtonStyle.text:
+        button = icon != null
+            ? TextButton.icon(
+          onPressed: effectiveOnPressed,
+          icon: Icon(icon),
+          label: Text(text),
+        )
+            : TextButton(
+          onPressed: effectiveOnPressed,
+          child: _buildContent(),
+        );
+        break;
+
+      case AppButtonStyle.danger:
+        button = icon != null
+            ? FilledButton.icon(
+          onPressed: effectiveOnPressed,
+          icon: Icon(icon),
+          label: Text(text),
+          style: FilledButton.styleFrom(
+            backgroundColor: AppColors.error,
+            foregroundColor: Colors.white,
+          ),
+        )
+            : FilledButton(
+          onPressed: effectiveOnPressed,
+          style: FilledButton.styleFrom(
+            backgroundColor: AppColors.error,
+            foregroundColor: Colors.white,
+          ),
+          child: _buildContent(),
+        );
+        break;
+    }
+
+    if (isExpanded) {
+      button = SizedBox(width: double.infinity, child: button);
+    }
+
+    if (height != null) {
+      button = SizedBox(height: height, child: button);
+    }
+
+    return button;
+  }
+
+  Widget _buildContent() {
+    if (isLoading) {
+      return const SizedBox(
+        width: 20,
+        height: 20,
+        child: CircularProgressIndicator(
+          strokeWidth: 2,
+          color: Colors.white,
+        ),
+      );
+    }
+    return Text(text, style: textStyle);
+  }
+}
+
+/// Bouton icône Material 3.
+class AppIconButton extends StatelessWidget {
+  final IconData icon;
+  final VoidCallback? onPressed;
+  final String? tooltip;
+  final Color? color;
+  final double size;
+  final bool isLoading;
+
+  const AppIconButton({
+    super.key,
+    required this.icon,
+    this.onPressed,
+    this.tooltip,
+    this.color,
+    this.size = 24,
+    this.isLoading = false,
   });
 
   @override
   Widget build(BuildContext context) {
-    final effectiveColor = color ?? AppColors.primary;
-    final effectiveTextColor = textColor ?? (isOutlined ? effectiveColor : Colors.white);
-
-    Widget buttonChild = Row(
-      mainAxisSize: fullWidth ? MainAxisSize.max : MainAxisSize.min,
-      mainAxisAlignment: MainAxisAlignment.center,
-      children: [
-        if (isLoading)
-          SizedBox(
-            height: 20,
-            width: 20,
-            child: CircularProgressIndicator(
-              strokeWidth: 2,
-              valueColor: AlwaysStoppedAnimation<Color>(
-                isOutlined ? effectiveColor : Colors.white,
-              ),
-            ),
-          )
-        else ...[
-          if (icon != null) ...[
-            Icon(icon, color: effectiveTextColor, size: 20),
-            const SizedBox(width: 8),
-          ],
-          Text(
-            text,
-            style: TextStyle(
-              color: effectiveTextColor,
-              fontSize: 16,
-              fontWeight: FontWeight.w600,
-            ),
-          ),
-        ],
-      ],
-    );
-
-    if (isOutlined) {
+    if (isLoading) {
       return SizedBox(
-        width: fullWidth ? double.infinity : null,
-        height: height,
-        child: OutlinedButton(
-          onPressed: isLoading ? null : onPressed,
-          style: OutlinedButton.styleFrom(
-            side: BorderSide(color: effectiveColor, width: 1.5),
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(12),
-            ),
-            padding: const EdgeInsets.symmetric(horizontal: 24),
+        width: size + 16,
+        height: size + 16,
+        child: const Center(
+          child: SizedBox(
+            width: 20,
+            height: 20,
+            child: CircularProgressIndicator(strokeWidth: 2),
           ),
-          child: buttonChild,
         ),
       );
     }
 
-    return SizedBox(
-      width: fullWidth ? double.infinity : null,
-      height: height,
-      child: ElevatedButton(
-        onPressed: isLoading ? null : onPressed,
-        style: ElevatedButton.styleFrom(
-          backgroundColor: effectiveColor,
-          foregroundColor: Colors.white,
-          disabledBackgroundColor: effectiveColor.withOpacity(0.6),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(12),
-          ),
-          elevation: 0,
-          padding: const EdgeInsets.symmetric(horizontal: 24),
-        ),
-        child: buttonChild,
-      ),
+    return IconButton(
+      onPressed: onPressed,
+      icon: Icon(icon, size: size, color: color),
+      tooltip: tooltip,
     );
   }
 }

@@ -1,137 +1,153 @@
+/// Repository de gestion du staff clinique.
+library;
+
 import 'package:dio/dio.dart';
-import 'package:vetcompagnon/config/app_config.dart';
-import 'package:vetcompagnon/core/constants/api_endpoints.dart';
-import 'package:vetcompagnon/core/utils/result.dart';
-import 'package:vetcompagnon/data/models/staff_model.dart';
 
+import '../../core/errors/exceptions.dart';
+import '../../core/errors/failures.dart';
+import '../../core/network/api_client.dart';
+import '../../core/utils/result.dart';
+import '../models/staff_model.dart';
+import '../models/user_model.dart';
+
+/// Repository de gestion du staff.
 class StaffRepository {
-  final Dio _dio;
-  StaffRepository(this._dio);
+  final ApiClient _apiClient;
 
-  String _url(String endpoint) =>
-      '${AppConfig.baseUrl}${AppConfig.apiPrefix}$endpoint';
+  StaffRepository({required ApiClient apiClient}) : _apiClient = apiClient;
 
-  String _resolve(String endpoint, String id) =>
-      endpoint.replaceAll('{id}', id);
+  // =========================================================================
+  // 👥 Staff
+  // =========================================================================
 
-  /// GET /clinic/staff?status= -> List<StaffModel>
-  Future<Result<List<StaffModel>>> getStaff({String? status}) async {
+  /// Liste le staff de la clinique.
+  Future<Result<List<StaffModel>>> listStaff({String? status}) async {
     try {
-      final query = <String, dynamic>{};
-      if (status != null && status.isNotEmpty) query['status'] = status;
-
-      final response = await _dio.get(
-        _url(ApiEndpoints.listStaff),
-        queryParameters: query,
+      final response = await _apiClient.get<Map<String, dynamic>>(
+        '/clinic/staff',
+        queryParameters: status != null ? {'status': status} : null,
       );
 
-      final dynamic root = response.data is Map<String, dynamic>
-          ? response.data['data']
-          : null;
-      final Map<String, dynamic> data =
-          root is Map<String, dynamic> ? root : <String, dynamic>{};
+      final data = response.data?['data'] as Map<String, dynamic>? ?? {};
+      final staff = (data['staff'] as List<dynamic>?)
+          ?.map((e) => StaffModel.fromJson(e as Map<String, dynamic>))
+          .toList() ??
+          [];
 
-      final list = (data['staff'] as List<dynamic>? ?? [])
-          .map((e) => StaffModel.fromJson(e as Map<String, dynamic>))
-          .toList();
-
-      return Result.success(list);
+      return Result.success(staff);
     } on DioException catch (e) {
-      return Result.failure(_extractMessage(e), e.response?.statusCode);
+      return Result.error(_mapDioError(e));
     } catch (e) {
-      return Result.failure(e.toString());
+      return Result.error(_mapGenericError(e));
     }
   }
 
-  /// POST /clinic/staff
-  Future<Result<StaffModel>> inviteStaff({
+  /// Invite un membre du staff.
+  Future<Result<StaffModel>> inviteStaff(StaffInviteData data) async {
+    try {
+      final response = await _apiClient.post<Map<String, dynamic>>(
+        '/clinic/staff',
+        data: data.toJson(),
+      );
+
+      final responseData = response.data?['data'] as Map<String, dynamic>? ?? {};
+      final staffData = responseData['staff'] as Map<String, dynamic>? ?? {};
+      return Result.success(StaffModel.fromJson(staffData));
+    } on DioException catch (e) {
+      return Result.error(_mapDioError(e));
+    } catch (e) {
+      return Result.error(_mapGenericError(e));
+    }
+  }
+
+  /// Révoque un membre du staff.
+  Future<Result<void>> revokeStaff(String staffId) async {
+    try {
+      await _apiClient.delete('/clinic/staff/$staffId');
+      return const Result.success(null);
+    } on DioException catch (e) {
+      return Result.error(_mapDioError(e));
+    } catch (e) {
+      return Result.error(_mapGenericError(e));
+    }
+  }
+
+  /// Réactive un membre du staff.
+  Future<Result<StaffModel>> reactivateStaff(String staffId) async {
+    try {
+      final response = await _apiClient.patch<Map<String, dynamic>>(
+        '/clinic/staff/$staffId/reactivate',
+      );
+
+      final data = response.data?['data'] as Map<String, dynamic>? ?? {};
+      final staffData = data['staff'] as Map<String, dynamic>? ?? {};
+      return Result.success(StaffModel.fromJson(staffData));
+    } on DioException catch (e) {
+      return Result.error(_mapDioError(e));
+    } catch (e) {
+      return Result.error(_mapGenericError(e));
+    }
+  }
+
+  // =========================================================================
+  // 👤 Clients fictifs
+  // =========================================================================
+
+  /// Crée un client fictif (non abonné).
+  Future<Result<UserModel>> createFictiveClient({
     required String firstName,
     required String lastName,
     required String email,
     String? phone,
-    required String role, // SELLER or SUPERVISOR
   }) async {
     try {
-      final payload = <String, dynamic>{
-        'first_name': firstName,
-        'last_name': lastName,
-        'email': email,
-        'role': role,
-        if (phone != null) 'phone': phone,
-      };
-
-      final response =
-          await _dio.post(_url(ApiEndpoints.inviteStaff), data: payload);
-
-      final dynamic root = response.data is Map<String, dynamic>
-          ? response.data['data']
-          : null;
-      final staffJson = (root is Map<String, dynamic>)
-          ? (root['staff'] ?? root)
-          : null;
-      if (staffJson is! Map<String, dynamic>) {
-        return Result.failure('Réponse invalide reçue du serveur.');
-      }
-      return Result.success(StaffModel.fromJson(staffJson));
-    } on DioException catch (e) {
-      return Result.failure(_extractMessage(e), e.response?.statusCode);
-    } catch (e) {
-      return Result.failure(e.toString());
-    }
-  }
-
-  /// DELETE /clinic/staff/{id}
-  Future<Result<void>> revokeStaff(String id) async {
-    try {
-      await _dio.delete(_url(_resolve(ApiEndpoints.revokeStaff, id)));
-      return Result.success(null);
-    } on DioException catch (e) {
-      return Result.failure(_extractMessage(e), e.response?.statusCode);
-    } catch (e) {
-      return Result.failure(e.toString());
-    }
-  }
-
-  /// PATCH /clinic/staff/{id}/reactivate
-  Future<Result<StaffModel>> reactivateStaff(String id) async {
-    try {
-      final response = await _dio.patch(
-        _url(_resolve(ApiEndpoints.reactivateStaff, id)),
+      final response = await _apiClient.post<Map<String, dynamic>>(
+        '/clinic/clients/fictive',
+        data: {
+          'first_name': firstName,
+          'last_name': lastName,
+          'email': email,
+          if (phone != null) 'phone': phone,
+        },
       );
 
-      final dynamic root = response.data is Map<String, dynamic>
-          ? response.data['data']
-          : null;
-      final staffJson = (root is Map<String, dynamic>)
-          ? (root['staff'] ?? root)
-          : null;
-      if (staffJson is! Map<String, dynamic>) {
-        return Result.failure('Réponse invalide reçue du serveur.');
-      }
-      return Result.success(StaffModel.fromJson(staffJson));
+      final data = response.data?['data'] as Map<String, dynamic>? ?? {};
+      return Result.success(UserModel.fromJson(data));
     } on DioException catch (e) {
-      return Result.failure(_extractMessage(e), e.response?.statusCode);
+      return Result.error(_mapDioError(e));
     } catch (e) {
-      return Result.failure(e.toString());
+      return Result.error(_mapGenericError(e));
     }
   }
 
-  String _extractMessage(DioException e) {
-    final data = e.response?.data;
-    if (data is Map<String, dynamic>) {
-      if (data['message'] is String) {
-        return data['message'] as String;
-      }
-      if (data['errors'] is Map) {
-        final errors = data['errors'] as Map;
-        for (final value in errors.values) {
-          if (value is List && value.isNotEmpty) {
-            return value.first.toString();
-          }
-          if (value is String) return value;
-        }
-      }
+  // =========================================================================
+  // 🛠️ Helpers
+  // =========================================================================
+
+  Failure _mapDioError(DioException e) {
+    final error = e.error;
+    if (error is ValidationException) {
+      return ValidationFailure(
+        message: error.message,
+        errors: error.errors,
+      );
     }
-    return e.message ?? 'Une erreur est survenue';
+    if (error is NotFoundException) {
+      return const NotFoundFailure();
+    }
+    if (error is ForbiddenException) {
+      return const ForbiddenFailure();
+    }
+    if (error is ServerException) {
+      return ServerFailure(
+        message: error.message,
+        statusCode: error.statusCode,
+      );
+    }
+    return ServerFailure(message: e.message ?? 'Erreur inconnue');
+  }
+
+  Failure _mapGenericError(Object e) {
+    return ServerFailure(message: e.toString());
   }
 }

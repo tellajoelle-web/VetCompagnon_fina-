@@ -1,74 +1,321 @@
+/// Provider de gestion des hospitalisations.
+///
+/// Gère :
+/// - Liste des hospitalisations actives (plan des cages)
+/// - Détail d'une hospitalisation (avec logs cliniques)
+/// - Admission, logs, discharge, bill
+/// - Mes hospitalisations (CLIENT)
+library;
+
 import 'package:flutter/foundation.dart';
 
-import 'package:vetcompagnon/core/utils/result.dart';
-import 'package:vetcompagnon/data/models/hospitalization_model.dart';
-import 'package:vetcompagnon/data/repositories/hospitalization_repository.dart';
+import '../core/errors/failures.dart';
+import '../core/utils/result.dart';
+import '../data/models/accounting_model.dart';
+import '../data/models/hospitalization_model.dart';
+import '../data/repositories/hospitalization_repository.dart';
 
+enum ViewState { initial, loading, success, error }
+
+/// Provider de gestion des hospitalisations.
 class HospitalizationProvider extends ChangeNotifier {
-  final HospitalizationRepository _repo;
-  HospitalizationProvider(this._repo);
+  final HospitalizationRepository _repository;
+
+  HospitalizationProvider({required HospitalizationRepository repository})
+      : _repository = repository;
+
+  // =========================================================================
+  // État — Liste
+  // =========================================================================
+
+  ViewState _listState = ViewState.initial;
+  ViewState get listState => _listState;
 
   List<HospitalizationModel> _hospitalizations = [];
-  bool _isLoading = false;
-  String? _error;
-
   List<HospitalizationModel> get hospitalizations => _hospitalizations;
-  bool get isLoading => _isLoading;
-  String? get error => _error;
 
-  Future<void> loadHospitalizations({String status = 'ADMITTED'}) async {
-    _isLoading = true;
-    _error = null;
+  Failure? _listFailure;
+  Failure? get listFailure => _listFailure;
+
+  // =========================================================================
+  // État — Détail
+  // =========================================================================
+
+  ViewState _detailState = ViewState.initial;
+  ViewState get detailState => _detailState;
+
+  HospitalizationModel? _currentHospitalization;
+  HospitalizationModel? get currentHospitalization => _currentHospitalization;
+
+  Failure? _detailFailure;
+  Failure? get detailFailure => _detailFailure;
+
+  // =========================================================================
+  // État — Actions
+  // =========================================================================
+
+  bool _isSubmitting = false;
+  bool get isSubmitting => _isSubmitting;
+
+  Failure? _actionFailure;
+  Failure? get actionFailure => _actionFailure;
+
+  // =========================================================================
+  // Liste — VET/SUPERVISOR/SELLER
+  // =========================================================================
+
+  Future<void> loadHospitalizations({String? status}) async {
+    _listState = ViewState.loading;
+    _listFailure = null;
     notifyListeners();
-    final result = await _repo.getHospitalizations(status: status);
-    switch (result) {
-      case Success(:final data):
-        _hospitalizations = data;
-      case Failure(:final message):
-        _error = message;
-    }
-    _isLoading = false;
-    notifyListeners();
-  }
 
-  Future<void> refresh() => loadHospitalizations();
+    final result = await _repository.listHospitalizations(status: status);
 
-  Future<HospitalizationModel?> getDetail(String id) async {
-    final result = await _repo.getHospitalization(id);
-    if (result is Success) return result.data;
-    if (result is Failure) _error = (result as Failure).message;
-    return null;
-  }
-
-  Future<bool> addLog(String id, Map<String, dynamic> data) async {
-    final result = await _repo.addLog(
-      id,
-      weight: data['weight'] as double?,
-      temperature: data['temperature'] as double?,
-      heartRate: data['heart_rate'] as int?,
-      respiratoryRate: data['respiratory_rate'] as int?,
-      appetite: data['appetite'] as String?,
-      behavior: data['behavior'] as String?,
-      urination: data['urination'] as String?,
-      defecation: data['defecation'] as String?,
-      treatmentsGiven: data['treatments_given'] as String?,
-      observations: data['observations'] as String?,
+    await result.fold(
+      onSuccess: (list) {
+        _hospitalizations = list;
+        _listState = ViewState.success;
+      },
+      onError: (failure) {
+        _listFailure = failure;
+        _listState = ViewState.error;
+      },
     );
-    if (result is Failure) _error = (result as Failure).message;
-    return result is Success;
+
+    notifyListeners();
   }
 
-  Future<bool> discharge(String id, String summary, String instructions) async {
-    final result = await _repo.discharge(id, dischargeSummary: summary, dischargeInstructions: instructions);
-    if (result is Success) { await refresh(); return true; }
-    if (result is Failure) _error = (result as Failure).message;
-    return false;
+  // =========================================================================
+  // Liste — CLIENT (mes hospitalisations)
+  // =========================================================================
+
+  Future<void> loadMyHospitalizations() async {
+    _listState = ViewState.loading;
+    _listFailure = null;
+    notifyListeners();
+
+    final result = await _repository.listMyHospitalizations();
+
+    await result.fold(
+      onSuccess: (list) {
+        _hospitalizations = list;
+        _listState = ViewState.success;
+      },
+      onError: (failure) {
+        _listFailure = failure;
+        _listState = ViewState.error;
+      },
+    );
+
+    notifyListeners();
   }
 
-  Future<bool> billStay(String id, double pricePerNight, double treatmentCharges, {String? notes}) async {
-    final result = await _repo.billStay(id, pricePerNight: pricePerNight, treatmentCharges: treatmentCharges, notes: notes);
-    if (result is Success) { await refresh(); return true; }
-    if (result is Failure) _error = (result as Failure).message;
-    return false;
+  // =========================================================================
+  // Détail — VET/SUPERVISOR/SELLER
+  // =========================================================================
+
+  Future<void> loadHospitalizationDetail(String id) async {
+    _detailState = ViewState.loading;
+    _detailFailure = null;
+    notifyListeners();
+
+    final result = await _repository.getHospitalization(id);
+
+    await result.fold(
+      onSuccess: (hospitalization) {
+        _currentHospitalization = hospitalization;
+        _detailState = ViewState.success;
+      },
+      onError: (failure) {
+        _detailFailure = failure;
+        _detailState = ViewState.error;
+      },
+    );
+
+    notifyListeners();
+  }
+
+  // =========================================================================
+  // Détail — CLIENT (sécurisé)
+  // =========================================================================
+
+  Future<void> loadMyHospitalizationDetail(String id) async {
+    _detailState = ViewState.loading;
+    _detailFailure = null;
+    notifyListeners();
+
+    final result = await _repository.getMyHospitalization(id);
+
+    await result.fold(
+      onSuccess: (hospitalization) {
+        _currentHospitalization = hospitalization;
+        _detailState = ViewState.success;
+      },
+      onError: (failure) {
+        _detailFailure = failure;
+        _detailState = ViewState.error;
+      },
+    );
+
+    notifyListeners();
+  }
+
+  // =========================================================================
+  // Admission (VET/SUPERVISOR)
+  // =========================================================================
+
+  Future<HospitalizationModel?> admitAnimal({
+    required String appointmentId,
+    required HospitalizationAdmissionData data,
+  }) async {
+    _isSubmitting = true;
+    _actionFailure = null;
+    notifyListeners();
+
+    HospitalizationModel? result_hospitalization;
+    final result = await _repository.admitAnimal(
+      appointmentId: appointmentId,
+      data: data,
+    );
+
+    await result.fold(
+      onSuccess: (hospitalization) {
+        result_hospitalization = hospitalization;
+        _hospitalizations = [hospitalization, ..._hospitalizations];
+      },
+      onError: (failure) {
+        _actionFailure = failure;
+      },
+    );
+
+    _isSubmitting = false;
+    notifyListeners();
+    return result_hospitalization;
+  }
+
+  // =========================================================================
+  // Log clinique (VET/SUPERVISOR/SELLER)
+  // =========================================================================
+
+  Future<bool> recordLog({
+    required String hospitalizationId,
+    required HospitalizationLogData data,
+  }) async {
+    _isSubmitting = true;
+    _actionFailure = null;
+    notifyListeners();
+
+    final result = await _repository.recordLog(
+      hospitalizationId: hospitalizationId,
+      data: data,
+    );
+
+    bool success = false;
+    await result.fold(
+      onSuccess: (log) {
+        // Recharge le détail pour avoir la liste complète à jour
+        loadHospitalizationDetail(hospitalizationId);
+        success = true;
+      },
+      onError: (failure) {
+        _actionFailure = failure;
+      },
+    );
+
+    _isSubmitting = false;
+    notifyListeners();
+    return success;
+  }
+
+  // =========================================================================
+  // Sortie clinique (VET/SUPERVISOR)
+  // =========================================================================
+
+  Future<bool> discharge({
+    required String id,
+    required HospitalizationDischargeData data,
+  }) async {
+    _isSubmitting = true;
+    _actionFailure = null;
+    notifyListeners();
+
+    final result = await _repository.discharge(id: id, data: data);
+
+    bool success = false;
+    await result.fold(
+      onSuccess: (hospitalization) {
+        // Met à jour dans la liste
+        final index = _hospitalizations.indexWhere((h) => h.id == id);
+        if (index != -1) {
+          _hospitalizations[index] = hospitalization;
+        }
+        _currentHospitalization = hospitalization;
+        success = true;
+      },
+      onError: (failure) {
+        _actionFailure = failure;
+      },
+    );
+
+    _isSubmitting = false;
+    notifyListeners();
+    return success;
+  }
+
+  // =========================================================================
+  // Facturation (VET/SUPERVISOR)
+  // =========================================================================
+
+  Future<AccountingDocumentModel?> billHospitalization({
+    required String id,
+    required HospitalizationBillData data,
+  }) async {
+    _isSubmitting = true;
+    _actionFailure = null;
+    notifyListeners();
+
+    AccountingDocumentModel? invoice;
+    final result = await _repository.billHospitalization(id: id, data: data);
+
+    await result.fold(
+      onSuccess: (doc) {
+        invoice = doc;
+        // Met à jour le statut dans la liste
+        final index = _hospitalizations.indexWhere((h) => h.id == id);
+        if (index != -1) {
+          _hospitalizations[index] = _hospitalizations[index].copyWith(
+            isBilled: true,
+          );
+        }
+        if (_currentHospitalization?.id == id) {
+          _currentHospitalization = _currentHospitalization!.copyWith(
+            isBilled: true,
+          );
+        }
+      },
+      onError: (failure) {
+        _actionFailure = failure;
+      },
+    );
+
+    _isSubmitting = false;
+    notifyListeners();
+    return invoice;
+  }
+
+  // =========================================================================
+  // Helpers
+  // =========================================================================
+
+  void clearCurrentHospitalization() {
+    _currentHospitalization = null;
+    _detailState = ViewState.initial;
+    _detailFailure = null;
+    notifyListeners();
+  }
+
+  void clearActionFailure() {
+    _actionFailure = null;
+    notifyListeners();
   }
 }

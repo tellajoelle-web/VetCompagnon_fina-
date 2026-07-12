@@ -1,48 +1,40 @@
-import 'package:flutter/material.dart';
-import 'package:provider/provider.dart';
-
-import 'package:vetcompagnon/core/theme/app_theme.dart';
-import 'package:vetcompagnon/providers/auth_provider.dart';
-import 'package:vetcompagnon/routing/app_router.dart';
-import 'package:vetcompagnon/services/onesignal_service.dart';
-
-/// Root widget for the VetCompagnon application.
+/// Widget racine de l'application VetCompagnon.
 ///
-/// Implemented as a [StatefulWidget] so that [AppRouter] is constructed exactly
-/// once (in [initState]) and reused across rebuilds. The router is wired to the
-/// [AuthProvider] via `refreshListenable` so that auth-state changes trigger
-/// route re-evaluation.
-class VetCompagnonApp extends StatefulWidget {
+/// Configure :
+/// - Le routeur GoRouter
+/// - Les thèmes Material 3 (clair et sombre)
+/// - La locale française
+library;
+
+import 'package:flutter/material.dart';
+
+import 'core/theme/app_theme.dart';
+import 'routing/app_router.dart';
+
+/// Widget racine de l'application.
+class VetCompagnonApp extends StatelessWidget {
   const VetCompagnonApp({super.key});
-
-  @override
-  State<VetCompagnonApp> createState() => _VetCompagnonAppState();
-}
-
-class _VetCompagnonAppState extends State<VetCompagnonApp> {
-  late final AppRouter _appRouter;
-
-  @override
-  void initState() {
-    super.initState();
-    // The AuthProvider is available synchronously through MultiProvider
-    // (created in main.dart), so it is safe to read it here.
-    final authProvider = context.read<AuthProvider>();
-    _appRouter = AppRouter(authProvider: authProvider);
-
-    // Kick off push-notification initialization and the auth check.
-    //context.read<OneSignalService>().init();
-    authProvider.checkAuth();
-  }
 
   @override
   Widget build(BuildContext context) {
     return MaterialApp.router(
       title: 'VetCompagnon',
       debugShowCheckedModeBanner: false,
-      theme: AppTheme.lightTheme(),
-      darkTheme: AppTheme.darkTheme(),
-      routerConfig: _appRouter.router,
+
+      // Router GoRouter
+      routerConfig: AppRouter.router,
+
+      // Thèmes Material 3
+      theme: AppTheme.lightTheme,
+      darkTheme: AppTheme.darkTheme,
+      themeMode: ThemeMode.system,
+
+      // Configuration locale
+      locale: const Locale('fr', 'FR'),
+      supportedLocales: const [
+        Locale('fr', 'FR'),
+        Locale('en', 'US'),
+      ],
     );
   }
 }

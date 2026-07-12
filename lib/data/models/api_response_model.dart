@@ -1,85 +1,92 @@
-class ApiResponse<T> {
+/// Modèle générique pour les réponses API paginées.
+///
+/// Toutes les réponses API suivent le format :
+/// `{ status, message, data }` ou `{ status, message, errors }`.
+library;
+
+import 'package:equatable/equatable.dart';
+
+/// Réponse API générique typée.
+class ApiResponse<T> extends Equatable {
   final int status;
   final String message;
   final T? data;
+  final Map<String, List<String>>? errors;
+  final String? missing;
 
-  ApiResponse({
+  const ApiResponse({
     required this.status,
     required this.message,
     this.data,
+    this.errors,
+    this.missing,
   });
 
-  bool get isSuccess => status >= 200 && status < 300;
+  @override
+  List<Object?> get props => [status, message, data, errors, missing];
+}
 
-  factory ApiResponse.fromJson(
-    Map<String, dynamic> json, {
-    required T Function(dynamic) fromJsonT,
-  }) {
-    return ApiResponse<T>(
-      status: json['status'] as int? ?? 0,
-      message: json['message'] as String? ?? '',
-      data: json['data'] != null ? fromJsonT(json['data']) : null,
-    );
-  }
+/// Métadonnées de pagination.
+class PaginationMeta extends Equatable {
+  final int total;
+  final int perPage;
+  final int currentPage;
+  final int lastPage;
+  final String? nextPageUrl;
+  final String? prevPageUrl;
 
-  /// For notification-style responses where the envelope uses
-  /// {"success": bool, "data": T} instead of the standard envelope.
-  factory ApiResponse.fromNotificationJson(
-    Map<String, dynamic> json, {
-    required T Function(dynamic) fromJsonT,
-  }) {
-    return ApiResponse<T>(
-      status: (json['success'] as bool? ?? false) ? 200 : 400,
-      message: json['message'] as String? ?? '',
-      data: json['data'] != null ? fromJsonT(json['data']) : null,
+  const PaginationMeta({
+    required this.total,
+    required this.perPage,
+    required this.currentPage,
+    required this.lastPage,
+    this.nextPageUrl,
+    this.prevPageUrl,
+  });
+
+  factory PaginationMeta.fromJson(Map<String, dynamic> json) {
+    return PaginationMeta(
+      total: json['total'] as int? ?? 0,
+      perPage: json['per_page'] as int? ?? 20,
+      currentPage: json['current_page'] as int? ?? 1,
+      lastPage: json['last_page'] as int? ?? 1,
+      nextPageUrl: json['next_page_url'] as String?,
+      prevPageUrl: json['prev_page_url'] as String?,
     );
   }
 
   Map<String, dynamic> toJson() {
     return {
-      'status': status,
-      'message': message,
-      if (data != null) 'data': data,
+      'total': total,
+      'per_page': perPage,
+      'current_page': currentPage,
+      'last_page': lastPage,
+      if (nextPageUrl != null) 'next_page_url': nextPageUrl,
+      if (prevPageUrl != null) 'prev_page_url': prevPageUrl,
     };
   }
 
+  bool get hasMore => currentPage < lastPage;
+
   @override
-  String toString() => 'ApiResponse(status: $status, message: $message)';
+  List<Object?> get props =>
+      [total, perPage, currentPage, lastPage, nextPageUrl, prevPageUrl];
 }
 
-/// Represents a validation error response with field-level errors.
-class ApiValidationResponse {
+/// Réponse API paginée.
+class PaginatedResponse<T> extends Equatable {
   final int status;
   final String message;
-  final Map<String, List<String>> errors;
+  final List<T> data;
+  final PaginationMeta pagination;
 
-  ApiValidationResponse({
+  const PaginatedResponse({
     required this.status,
     required this.message,
-    this.errors = const {},
+    required this.data,
+    required this.pagination,
   });
 
-  factory ApiValidationResponse.fromJson(Map<String, dynamic> json) {
-    final rawErrors = json['errors'] as Map<String, dynamic>? ?? {};
-    final errors = rawErrors.map<String, List<String>>(
-      (key, value) => MapEntry(
-        key,
-        (value as List<dynamic>).map((e) => e.toString()).toList(),
-      ),
-    );
-    return ApiValidationResponse(
-      status: json['status'] as int? ?? 422,
-      message: json['message'] as String? ?? 'Validation error',
-      errors: errors,
-    );
-  }
-
-  bool get hasErrors => errors.isNotEmpty;
-
-  String get errorsSummary =>
-      errors.entries.map((e) => '${e.key}: ${e.value.join(', ')}').join('\n');
-
   @override
-  String toString() =>
-      'ApiValidationResponse(status: $status, message: $message, errors: $errors)';
+  List<Object?> get props => [status, message, data, pagination];
 }

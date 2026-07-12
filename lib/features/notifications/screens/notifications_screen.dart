@@ -1,14 +1,13 @@
+/// Écran Notifications — Liste in-app + Campagnes (2 onglets).
+library;
+
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
-import 'package:flutter_animate/flutter_animate.dart';
 
-import 'package:vetcompagnon/providers/notification_provider.dart';
-import 'package:vetcompagnon/data/models/notification_model.dart';
-import 'package:vetcompagnon/core/theme/app_colors.dart';
-import 'package:vetcompagnon/core/theme/app_text_styles.dart';
-import 'package:vetcompagnon/core/utils/date_utils.dart' show AppDateUtils;
-import 'package:vetcompagnon/shared/widgets/skeleton_loader.dart';
-import 'package:vetcompagnon/shared/widgets/empty_state.dart';
+import '../../../providers/notification_provider.dart';
+import '../../../shared/widgets/empty_state.dart';
+import '../../../shared/widgets/error_state.dart';
+import '../../../shared/widgets/skeleton_loader.dart';
 
 class NotificationsScreen extends StatefulWidget {
   const NotificationsScreen({super.key});
@@ -17,25 +16,39 @@ class NotificationsScreen extends StatefulWidget {
   State<NotificationsScreen> createState() => _NotificationsScreenState();
 }
 
-class _NotificationsScreenState extends State<NotificationsScreen> {
+class _NotificationsScreenState extends State<NotificationsScreen>
+    with SingleTickerProviderStateMixin {
+  late TabController _tabController;
+
   @override
   void initState() {
     super.initState();
-    // Defer to after first build so the provider is available.
+    _tabController = TabController(length: 2, vsync: this);
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      context.read<NotificationProvider>().loadNotifications();
+      final provider = context.read<NotificationProvider>();
+      provider.loadNotifications();
+      provider.loadCampaigns();
     });
   }
 
-  Future<void> _onRefresh() async {
-    await context.read<NotificationProvider>().loadNotifications();
+  @override
+  void dispose() {
+    _tabController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _handleMarkAllAsRead() async {
+    await context.read<NotificationProvider>().markAllAsRead();
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('Toutes les notifications marquées lues')),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
     final provider = context.watch<NotificationProvider>();
-    final notifications = provider.notifications;
-    final isLoading = provider.isLoading;
+    final theme = Theme.of(context);
 
     return Scaffold(
       appBar: AppBar(
@@ -43,197 +56,261 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
         actions: [
           if (provider.unreadCount > 0)
             IconButton(
-              icon: const Icon(Icons.check_circle),
+              icon: const Icon(Icons.done_all),
               tooltip: 'Tout marquer comme lu',
-              onPressed: () => provider.markAllAsRead(),
+              onPressed: _handleMarkAllAsRead,
             ),
         ],
-      ),
-      body: _buildBody(context, notifications, isLoading),
-    );
-  }
-
-  Widget _buildBody(
-    BuildContext context,
-    List<AppNotification> notifications,
-    bool isLoading,
-  ) {
-    if (isLoading && notifications.isEmpty) {
-      return ListView.builder(
-        itemCount: 6,
-        itemBuilder: (_, __) => const SkeletonListItem(),
-      );
-    }
-
-    if (notifications.isEmpty && !isLoading) {
-      return EmptyState(
-        icon: Icons.notifications_off_outlined,
-        title: 'Aucune notification',
-        subtitle: 'Vous serez informé des nouveaux événements ici',
-      );
-    }
-
-    return RefreshIndicator(
-      onRefresh: _onRefresh,
-      child: ListView.separated(
-        physics: const AlwaysScrollableScrollPhysics(),
-        padding: const EdgeInsets.symmetric(vertical: 8),
-        itemCount: notifications.length,
-        separatorBuilder: (_, __) => const SizedBox(height: 8),
-        itemBuilder: (context, index) {
-          final notification = notifications[index];
-          return _NotificationItem(
-            notification: notification,
-            onTap: () => _handleTap(context, notification),
-          ).animate().fadeIn(
-                duration: 300.ms,
-                delay: Duration(milliseconds: (index * 60).clamp(0, 480)),
-              );
-        },
-      ),
-    );
-  }
-
-  void _handleTap(BuildContext context, AppNotification notification) {
-    if (!notification.isRead) {
-      context.read<NotificationProvider>().markAsRead(notification.id);
-    }
-  }
-}
-
-class _NotificationItem extends StatelessWidget {
-  final AppNotification notification;
-  final VoidCallback onTap;
-
-  const _NotificationItem({
-    required this.notification,
-    required this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final isUnread = !notification.isRead;
-    final color = notification.color ?? AppColors.primary;
-
-    return Card(
-      margin: const EdgeInsets.symmetric(horizontal: 12),
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(12),
-        side: BorderSide(
-          color: isUnread ? color.withValues(alpha: 0.4) : AppColors.outlineVariant,
-          width: isUnread ? 1.2 : 0.8,
-        ),
-      ),
-      clipBehavior: Clip.antiAlias,
-      child: IntrinsicHeight(
-        child: Row(
-          children: [
-            // Subtle left border colored by category when unread.
-            Container(
-              width: 4,
-              color: isUnread ? color : Colors.transparent,
-            ),
-            Expanded(
-              child: InkWell(
-                onTap: onTap,
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: 12,
-                  ),
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      _LeadingIcon(color: color, icon: notification.icon),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Row(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Expanded(
-                                  child: Text(
-                                    notification.title,
-                                    style: AppTextStyles.titleMedium?.copyWith(
-                                      fontWeight: isUnread
-                                          ? FontWeight.w700
-                                          : FontWeight.w600,
-                                    ),
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                  ),
-                                ),
-                                const SizedBox(width: 8),
-                                Text(
-                                  AppDateUtils.formatRelative(
-                                    notification.createdAt,
-                                  ),
-                                  style: AppTextStyles.labelSmall?.copyWith(
-                                    color: AppColors.textHint,
-                                  ),
-                                ),
-                              ],
-                            ),
-                            const SizedBox(height: 4),
-                            Text(
-                              notification.body,
-                              style: AppTextStyles.bodyMedium?.copyWith(
-                                color: AppColors.textSecondary,
-                              ),
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ],
+        bottom: TabBar(
+          controller: _tabController,
+          tabs: [
+            Tab(
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  const Text('Notifications'),
+                  if (provider.unreadCount > 0) ...[
+                    const SizedBox(width: 8),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 2,
+                      ),
+                      decoration: BoxDecoration(
+                        color: theme.colorScheme.error,
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: Text(
+                        '${provider.unreadCount}',
+                        style: TextStyle(
+                          color: theme.colorScheme.onError,
+                          fontSize: 12,
+                          fontWeight: FontWeight.bold,
                         ),
                       ),
-                      if (isUnread) ...[
-                        const SizedBox(width: 8),
-                        Padding(
-                          padding: const EdgeInsets.only(top: 6),
-                          child: Container(
-                            width: 9,
-                            height: 9,
-                            decoration: BoxDecoration(
-                              color: color,
-                              shape: BoxShape.circle,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ],
-                  ),
-                ),
+                    ),
+                  ],
+                ],
               ),
             ),
+            const Tab(text: 'Campagnes'),
           ],
         ),
       ),
+      body: TabBarView(
+        controller: _tabController,
+        children: [
+          _buildNotificationsTab(context, provider),
+          _buildCampaignsTab(context, provider),
+        ],
+      ),
     );
   }
-}
 
-class _LeadingIcon extends StatelessWidget {
-  final Color color;
-  final IconData icon;
+  Widget _buildNotificationsTab(
+      BuildContext context,
+      NotificationProvider provider,
+      ) {
+    switch (provider.listState) {
+      case ViewState.loading:
+        return const Padding(
+          padding: EdgeInsets.all(16),
+          child: ListSkeleton(itemCount: 8),
+        );
+      case ViewState.error:
+        return ErrorState.generic(
+          message: provider.listFailure?.message,
+          onRetry: () => provider.loadNotifications(),
+        );
+      case ViewState.success:
+        if (provider.notifications.isEmpty) {
+          return EmptyState.notifications();
+        }
+        return RefreshIndicator(
+          onRefresh: () => provider.loadNotifications(),
+          child: ListView.separated(
+            padding: const EdgeInsets.symmetric(vertical: 8),
+            itemCount: provider.notifications.length,
+            separatorBuilder: (_, __) => const Divider(height: 1),
+            itemBuilder: (context, index) {
+              final notif = provider.notifications[index];
+              return ListTile(
+                leading: CircleAvatar(
+                  backgroundColor: notif.isRead
+                      ? Colors.grey.shade200
+                      : Theme.of(context).colorScheme.primaryContainer,
+                  child: Icon(
+                    _getNotificationIcon(notif.eventType),
+                    color: notif.isRead
+                        ? Colors.grey
+                        : Theme.of(context).colorScheme.onPrimaryContainer,
+                  ),
+                ),
+                title: Text(
+                  notif.title,
+                  style: TextStyle(
+                    fontWeight: notif.isRead ? FontWeight.normal : FontWeight.bold,
+                  ),
+                ),
+                subtitle: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      notif.body,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      _formatDate(notif.createdAt),
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        color: Theme.of(context).colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
+                ),
+                trailing: notif.isRead
+                    ? null
+                    : Container(
+                  width: 8,
+                  height: 8,
+                  decoration: BoxDecoration(
+                    color: Theme.of(context).colorScheme.primary,
+                    shape: BoxShape.circle,
+                  ),
+                ),
+                onTap: () => provider.markAsRead(notif.id),
+              );
+            },
+          ),
+        );
+      case ViewState.initial:
+        return const SizedBox.shrink();
+    }
+  }
 
-  const _LeadingIcon({required this.color, required this.icon});
+  Widget _buildCampaignsTab(
+      BuildContext context,
+      NotificationProvider provider,
+      ) {
+    switch (provider.campaignsState) {
+      case ViewState.loading:
+        return const Padding(
+          padding: EdgeInsets.all(16),
+          child: ListSkeleton(itemCount: 5),
+        );
+      case ViewState.error:
+        return ErrorState.generic(
+          message: provider.campaignsFailure?.message,
+          onRetry: () => provider.loadCampaigns(),
+        );
+      case ViewState.success:
+        if (provider.campaigns.isEmpty) {
+          return const EmptyState(
+            icon: Icons.campaign,
+            title: 'Aucune campagne',
+            description: 'Aucune campagne active pour le moment.',
+          );
+        }
+        return ListView.builder(
+          padding: const EdgeInsets.all(16),
+          itemCount: provider.campaigns.length,
+          itemBuilder: (context, index) {
+            final campaign = provider.campaigns[index];
+            return Card(
+              margin: const EdgeInsets.only(bottom: 12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  if (campaign.imageUrl != null)
+                    ClipRRect(
+                      borderRadius: const BorderRadius.vertical(
+                        top: Radius.circular(16),
+                      ),
+                      child: Image.network(
+                        campaign.imageUrl!,
+                        height: 180,
+                        width: double.infinity,
+                        fit: BoxFit.cover,
+                        errorBuilder: (_, __, ___) => Container(
+                          height: 180,
+                          color: Theme.of(context).colorScheme.surfaceContainerHighest,
+                          child: const Icon(Icons.image_not_supported, size: 48),
+                        ),
+                      ),
+                    ),
+                  Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          campaign.title,
+                          style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        Text(campaign.description),
+                        const SizedBox(height: 12),
+                        Row(
+                          children: [
+                            Icon(
+                              Icons.people,
+                              size: 16,
+                              color: Theme.of(context).colorScheme.primary,
+                            ),
+                            const SizedBox(width: 4),
+                            Text(
+                              '${campaign.recipientsCount} destinataires',
+                              style: Theme.of(context).textTheme.bodySmall,
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            );
+          },
+        );
+      case ViewState.initial:
+        return const SizedBox.shrink();
+    }
+  }
 
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      width: 40,
-      height: 40,
-      decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.12),
-        shape: BoxShape.circle,
-      ),
-      child: Icon(
-        icon,
-        size: 20,
-        color: color,
-      ),
-    );
+  IconData _getNotificationIcon(String eventType) {
+    switch (eventType) {
+      case 'APPOINTMENT_CONFIRMED':
+      case 'APPOINTMENT_MODIFIED':
+      case 'APPOINTMENT_REMINDER':
+        return Icons.event;
+      case 'APPOINTMENT_CANCELED':
+      case 'APPOINTMENT_COMPLETED':
+        return Icons.event_available;
+      case 'VACCINE_REMINDER':
+        return Icons.vaccines;
+      case 'SIGNALEMENT_RECEIVED':
+      case 'APPOINTMENT_PROPOSAL_SENT':
+        return Icons.report_problem;
+      case 'STOCK_LOW_ALERT':
+      case 'STOCK_EXPIRY_ALERT':
+        return Icons.inventory_2;
+      case 'CAMPAIGN_RECEIVED':
+        return Icons.campaign;
+      default:
+        return Icons.notifications;
+    }
+  }
+
+  String _formatDate(DateTime date) {
+    final now = DateTime.now();
+    final diff = now.difference(date);
+    if (diff.inMinutes < 1) return 'À l\'instant';
+    if (diff.inHours < 1) return 'Il y a ${diff.inMinutes} min';
+    if (diff.inDays < 1) return 'Il y a ${diff.inHours}h';
+    if (diff.inDays < 7) return 'Il y a ${diff.inDays}j';
+    return '${date.day}/${date.month}/${date.year}';
   }
 }

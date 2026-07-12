@@ -1,137 +1,208 @@
-import 'package:dio/dio.dart';
+/// Point d'entrée de l'application VetCompagnon.
+library;
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
-import 'package:vetcompagnon/app.dart';
-import 'package:vetcompagnon/core/network/api_client.dart';
-import 'package:vetcompagnon/core/storage/secure_storage_service.dart';
-import 'package:vetcompagnon/core/storage/storage_service.dart';
-import 'package:vetcompagnon/data/repositories/animal_repository.dart';
-import 'package:vetcompagnon/data/repositories/appointment_proposal_repository.dart';
-import 'package:vetcompagnon/data/repositories/appointment_repository.dart';
-import 'package:vetcompagnon/data/repositories/auth_repository.dart';
-import 'package:vetcompagnon/data/repositories/dictionary_repository.dart';
-import 'package:vetcompagnon/data/repositories/notification_repository.dart';
-import 'package:vetcompagnon/data/repositories/onboarding_repository.dart';
-import 'package:vetcompagnon/data/repositories/signalement_repository.dart';
-import 'package:vetcompagnon/data/repositories/medical_repository.dart';
-import 'package:vetcompagnon/data/repositories/hospitalization_repository.dart';
-import 'package:vetcompagnon/data/repositories/inventory_repository.dart';
-import 'package:vetcompagnon/data/repositories/accounting_repository.dart';
-import 'package:vetcompagnon/data/repositories/staff_repository.dart';
-import 'package:vetcompagnon/providers/animal_provider.dart';
-import 'package:vetcompagnon/providers/appointment_proposal_provider.dart';
-import 'package:vetcompagnon/providers/appointment_provider.dart';
-import 'package:vetcompagnon/providers/medical_provider.dart';
-import 'package:vetcompagnon/providers/hospitalization_provider.dart';
-import 'package:vetcompagnon/providers/inventory_provider.dart';
-import 'package:vetcompagnon/providers/accounting_provider.dart';
-import 'package:vetcompagnon/providers/auth_provider.dart';
-import 'package:vetcompagnon/providers/notification_provider.dart';
-import 'package:vetcompagnon/providers/signalement_provider.dart';
-import 'package:vetcompagnon/providers/staff_provider.dart';
-import 'package:vetcompagnon/services/auth_service.dart';
-import 'package:vetcompagnon/services/onesignal_service.dart';
-import 'package:vetcompagnon/services/session_service.dart';
+import 'app.dart';
+import 'core/cache/local_cache_service.dart';
+import 'core/network/api_client.dart';
+import 'core/storage/secure_storage_service.dart';
+import 'core/storage/storage_service.dart';
+import 'core/utils/connectivity_helper.dart';
+import 'data/repositories/accounting_repository.dart';
+import 'data/repositories/animal_repository.dart';
+import 'data/repositories/appointment_proposal_repository.dart';
+import 'data/repositories/appointment_repository.dart';
+import 'data/repositories/auth_repository.dart';
+import 'data/repositories/dictionary_repository.dart';
+import 'data/repositories/hospitalization_repository.dart';
+import 'data/repositories/inventory_repository.dart';
+import 'data/repositories/medical_repository.dart';
+import 'data/repositories/notification_repository.dart';
+import 'data/repositories/onboarding_repository.dart';
+import 'data/repositories/signalement_repository.dart';
+import 'data/repositories/staff_repository.dart';
+import 'providers/accounting_provider.dart';
+import 'providers/animal_provider.dart';
+import 'providers/appointment_proposal_provider.dart';
+import 'providers/appointment_provider.dart';
+import 'providers/auth_provider.dart';
+import 'providers/hospitalization_provider.dart';
+import 'providers/inventory_provider.dart';
+import 'providers/medical_provider.dart';
+import 'providers/notification_provider.dart';
+import 'providers/signalement_provider.dart';
+import 'providers/staff_provider.dart';
+import 'services/auth_service.dart';
+import 'services/cache_service.dart';
+import 'services/onesignal_service.dart';
 
-void main() {
+Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
-  // --- Core singletons ---
+  await SystemChrome.setPreferredOrientations([
+    DeviceOrientation.portraitUp,
+    DeviceOrientation.portraitDown,
+  ]);
+
+  SystemChrome.setSystemUIOverlayStyle(
+    const SystemUiOverlayStyle(
+      statusBarColor: Colors.transparent,
+      statusBarIconBrightness: Brightness.dark,
+      systemNavigationBarColor: Colors.transparent,
+      systemNavigationBarIconBrightness: Brightness.dark,
+    ),
+  );
+
+  // =========================================================================
+  // 1. Services de base
+  // =========================================================================
+
   final secureStorage = SecureStorageService();
   final storage = StorageService();
+  await storage.init();
 
-  final apiClient = ApiClient(secureStorage)..init();
-  final dio = apiClient.dio;
+  final connectivity = ConnectivityHelper();
+  await connectivity.init();
 
-  // --- Repositories ---
-  final authRepository = AuthRepository(dio, secureStorage);
-  final notificationRepository = NotificationRepository(dio);
-  final onboardingRepository = OnboardingRepository(dio);
-  final animalRepository = AnimalRepository(dio);
-  final dictionaryRepository = DictionaryRepository(dio);
-  final staffRepository = StaffRepository(dio);
-  final appointmentRepository = AppointmentRepository(dio);
-  final signalementRepository = SignalementRepository(dio);
-  final proposalRepository = AppointmentProposalRepository(dio);
-  final medicalRepository = MedicalRepository(dio);
-  final hospitalizationRepository = HospitalizationRepository(dio);
-  final inventoryRepository = InventoryRepository(dio);
-  final accountingRepository = AccountingRepository(dio);
+  final localCache = LocalCacheService();
+  await localCache.init();
 
-  // --- Services ---
-  final authService = AuthService(authRepository, secureStorage);
+  final cacheService = CacheService(
+    localCache: localCache,
+    connectivity: connectivity,
+  );
+
   final oneSignalService = OneSignalService();
-  final sessionService = SessionService(secureStorage, storage);
+  await oneSignalService.init();
+
+  // =========================================================================
+  // 2. Résolution de la dépendance circulaire ApiClient ↔ AuthService
+  //
+  // Solution : On crée d'abord un ApiClient "à vide" avec un service auth
+  // temporaire, puis on crée le vrai AuthService avec ce client, et enfin
+  // on remplace le service auth du client par le vrai.
+  //
+  // Alternative plus propre : utiliser un setter pour injecter l'auth service
+  // après construction. Voir ci-dessous.
+  // =========================================================================
+
+  // ✅ Solution propre : ApiClient accepte un IAuthService nullable,
+  // et on l'injecte après.
+  // Pour éviter de modifier ApiClient, on utilise une approche différente :
+  // on crée AuthService en premier avec un ApiClient "bootstrappé".
+
+  late final ApiClient apiClient;
+  late final AuthService authService;
+
+  // Création en 2 passes :
+  // 1. ApiClient sans auth interceptor (mode bootstrap)
+  apiClient = ApiClient.bootstrap();
+
+  // 2. AuthService avec cet ApiClient
+  authService = AuthService(
+    apiClient: apiClient,
+    secureStorage: secureStorage,
+    storage: storage,
+  );
+
+  // 3. On active maintenant l'auth interceptor
+  apiClient.enableAuth(authService);
+
+  // =========================================================================
+  // 3. Repositories
+  // =========================================================================
+
+  final authRepository = AuthRepository(apiClient: apiClient);
+  final onboardingRepository = OnboardingRepository(apiClient: apiClient);
+  final staffRepository = StaffRepository(apiClient: apiClient);
+  final dictionaryRepository = DictionaryRepository(apiClient: apiClient);
+  final animalRepository = AnimalRepository(apiClient: apiClient);
+  final appointmentRepository = AppointmentRepository(apiClient: apiClient);
+  final appointmentProposalRepository =
+  AppointmentProposalRepository(apiClient: apiClient);
+  final signalementRepository = SignalementRepository(apiClient: apiClient);
+  final hospitalizationRepository =
+  HospitalizationRepository(apiClient: apiClient);
+  final medicalRepository = MedicalRepository(apiClient: apiClient);
+  final accountingRepository = AccountingRepository(apiClient: apiClient);
+  final inventoryRepository = InventoryRepository(apiClient: apiClient);
+  final notificationRepository = NotificationRepository(apiClient: apiClient);
+
+  // =========================================================================
+  // 4. Lancement avec MultiProvider
+  // =========================================================================
 
   runApp(
     MultiProvider(
       providers: [
-        // Core
-        Provider<SecureStorageService>.value(value: secureStorage),
-        Provider<StorageService>.value(value: storage),
-        Provider<ApiClient>.value(value: apiClient),
-        Provider<Dio>.value(value: dio),
-
-        // Repositories
-        Provider<AuthRepository>.value(value: authRepository),
-        Provider<NotificationRepository>.value(value: notificationRepository),
-        Provider<OnboardingRepository>.value(value: onboardingRepository),
-        Provider<AnimalRepository>.value(value: animalRepository),
-        Provider<DictionaryRepository>.value(value: dictionaryRepository),
-        Provider<StaffRepository>.value(value: staffRepository),
-        Provider<AppointmentRepository>.value(value: appointmentRepository),
-        Provider<SignalementRepository>.value(value: signalementRepository),
-        Provider<AppointmentProposalRepository>.value(value: proposalRepository),
-        Provider<MedicalRepository>.value(value: medicalRepository),
-        Provider<HospitalizationRepository>.value(value: hospitalizationRepository),
-        Provider<InventoryRepository>.value(value: inventoryRepository),
-        Provider<AccountingRepository>.value(value: accountingRepository),
-
-        // Services
-        Provider<AuthService>.value(value: authService),
-        Provider<OneSignalService>.value(value: oneSignalService),
-        Provider<SessionService>.value(value: sessionService),
-
-        // Providers (ChangeNotifier)
-        ChangeNotifierProvider<AuthProvider>(
+        ChangeNotifierProvider(
           create: (_) => AuthProvider(
-            authService: authService,
-            secureStorageService: secureStorage,
+            authRepository: authRepository,
+            secureStorage: secureStorage,
+            storage: storage,
             oneSignalService: oneSignalService,
-            sessionService: sessionService,
           ),
         ),
-        ChangeNotifierProvider<NotificationProvider>(
-          create: (_) => NotificationProvider(notificationRepository),
+        ChangeNotifierProvider(
+          create: (_) => AnimalProvider(
+            animalRepository: animalRepository,
+            dictionaryRepository: dictionaryRepository,
+          ),
         ),
-        ChangeNotifierProvider<AnimalProvider>(
-          create: (_) => AnimalProvider(animalRepository),
+        ChangeNotifierProvider(
+          create: (_) => AppointmentProvider(
+            appointmentRepository: appointmentRepository,
+          ),
         ),
-        ChangeNotifierProvider<StaffProvider>(
-          create: (_) => StaffProvider(staffRepository),
+        ChangeNotifierProvider(
+          create: (_) => AppointmentProposalProvider(
+            repository: appointmentProposalRepository,
+          ),
         ),
-        ChangeNotifierProvider<AppointmentProvider>(
-          create: (_) => AppointmentProvider(appointmentRepository),
+        ChangeNotifierProvider(
+          create: (_) => SignalementProvider(
+            repository: signalementRepository,
+          ),
         ),
-        ChangeNotifierProvider<SignalementProvider>(
-          create: (_) => SignalementProvider(signalementRepository),
+        ChangeNotifierProvider(
+          create: (_) => HospitalizationProvider(
+            repository: hospitalizationRepository,
+          ),
         ),
-        ChangeNotifierProvider<AppointmentProposalProvider>(
-          create: (_) => AppointmentProposalProvider(proposalRepository),
+        ChangeNotifierProvider(
+          create: (_) => MedicalProvider(
+            repository: medicalRepository,
+          ),
         ),
-        ChangeNotifierProvider<InventoryProvider>(
-          create: (_) => InventoryProvider(inventoryRepository),
+        ChangeNotifierProvider(
+          create: (_) => AccountingProvider(
+            repository: accountingRepository,
+          ),
         ),
-        ChangeNotifierProvider<AccountingProvider>(
-          create: (_) => AccountingProvider(accountingRepository),
+        ChangeNotifierProvider(
+          create: (_) => InventoryProvider(
+            repository: inventoryRepository,
+          ),
         ),
-        ChangeNotifierProvider<HospitalizationProvider>(
-          create: (_) => HospitalizationProvider(hospitalizationRepository),
+        ChangeNotifierProvider(
+          create: (_) => StaffProvider(
+            repository: staffRepository,
+          ),
         ),
-        ChangeNotifierProvider<MedicalProvider>(
-          create: (_) => MedicalProvider(medicalRepository),
+        ChangeNotifierProvider(
+          create: (_) => NotificationProvider(
+            repository: notificationRepository,
+          ),
         ),
+        Provider<SecureStorageService>.value(value: secureStorage),
+        Provider<StorageService>.value(value: storage),
+        Provider<ConnectivityHelper>.value(value: connectivity),
+        Provider<CacheService>.value(value: cacheService),
+        Provider<OneSignalService>.value(value: oneSignalService),
+        Provider<AuthService>.value(value: authService),
       ],
       child: const VetCompagnonApp(),
     ),

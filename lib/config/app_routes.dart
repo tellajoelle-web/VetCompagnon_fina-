@@ -1,61 +1,64 @@
+/// Constantes de routes pour GoRouter.
+///
+/// Centralise tous les chemins de navigation de l'application.
 class AppRoutes {
-  // Root
-  static const String splash = '/splash';
-  static const String onboarding = '/onboarding';
+  AppRoutes._();
 
-  // Auth
+  // =========================================================================
+  // Routes publiques (non authentifiées)
+  // =========================================================================
+
+  static const String splash = '/splash';
   static const String login = '/login';
   static const String register = '/register';
   static const String forgotPassword = '/forgot-password';
   static const String resetPassword = '/reset-password';
   static const String verifyEmail = '/verify-email';
 
-  // Main
-  static const String dashboard = '/dashboard';
+  // =========================================================================
+  // Routes d'onboarding (authentifiées, setup incomplet)
+  // =========================================================================
 
-  // Animals
+  static const String onboarding = '/onboarding';
+
+  // =========================================================================
+  // Routes protégées (authentifiées, setup complet)
+  // =========================================================================
+
+  static const String dashboard = '/dashboard';
   static const String animals = '/animals';
-  static const String animalDetail = '/animals/:id';
   static const String animalCreate = '/animals/create';
+  static const String animalDetail = '/animals/:id';
   static const String animalEdit = '/animals/:id/edit';
 
-  // Appointments
   static const String appointments = '/appointments';
-  static const String appointmentDetail = '/appointments/:id';
   static const String appointmentCreate = '/appointments/create';
-  static const String appointmentEdit = '/appointments/:id/edit';
-  static const String appointmentSummary =
-      '/appointments/:id/summary'; // résumé consolidé
+  static const String appointmentDetail = '/appointments/:id';
+  static const String appointmentSummary = '/appointments/:id/summary';
+  static const String appointmentProposals = '/appointments/proposals';
+  static const String signalements = '/signalements';
 
-  // Medical
-  static const String consultationCreate = '/consultations/create';
+  static const String medicalReport = '/medical-report/:actId';
 
-  // Hospitalizations
   static const String hospitalizations = '/hospitalizations';
   static const String hospitalizationDetail = '/hospitalizations/:id';
 
-  // Inventory
-  static const String inventory = '/inventory';
-  static const String inventoryDetail = '/inventory/:id';
-
-  // Accounting
   static const String accounting = '/accounting';
-  static const String accountingDashboard = '/accounting/dashboard';
-  static const String documentDetail = '/accounting/documents/:id';
-  static const String documentCreate = '/accounting/documents/create';
-  static const String documentEdit = '/accounting/documents/:id/edit';
-  static const String expenses = '/accounting/expenses';
-
-  // Notifications
+  static const String inventory = '/inventory';
   static const String notifications = '/notifications';
 
-  // Staff
   static const String staff = '/staff';
-
-  // Profile & Settings
   static const String profile = '/profile';
   static const String settings = '/settings';
 
-  // Pin gate (accès modules financiers)
-  static const String pinGate = '/pin-gate';
+  // =========================================================================
+  // Helpers pour routes avec paramètres
+  // =========================================================================
+
+  static String animalDetailWithId(String id) => '/animals/$id';
+  static String animalEditWithId(String id) => '/animals/$id/edit';
+  static String appointmentDetailWithId(String id) => '/appointments/$id';
+  static String appointmentSummaryWithId(String id) => '/appointments/$id/summary';
+  static String medicalReportWithId(String actId) => '/medical-report/$actId';
+  static String hospitalizationDetailWithId(String id) => '/hospitalizations/$id';
 }

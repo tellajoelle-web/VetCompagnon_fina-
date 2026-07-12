@@ -1,17 +1,15 @@
+/// Écran Inventaire — Catalogue produits + Catégories + Alertes.
+library;
+
 import 'package:flutter/material.dart';
-import 'package:flutter_animate/flutter_animate.dart';
 import 'package:provider/provider.dart';
 
-import 'package:vetcompagnon/core/theme/app_colors.dart';
-import 'package:vetcompagnon/core/theme/app_text_styles.dart';
-import 'package:vetcompagnon/core/utils/money_utils.dart';
-import 'package:vetcompagnon/data/models/inventory_model.dart';
-import 'package:vetcompagnon/providers/inventory_provider.dart';
-import 'package:vetcompagnon/shared/feedback/snackbars.dart';
-import 'package:vetcompagnon/shared/widgets/app_button.dart';
-import 'package:vetcompagnon/shared/widgets/app_text_field.dart';
-import 'package:vetcompagnon/shared/widgets/empty_state.dart';
-import 'package:vetcompagnon/shared/widgets/skeleton_loader.dart';
+import '../../../core/theme/app_colors.dart';
+import '../../../data/models/inventory_model.dart';
+import '../../../providers/inventory_provider.dart';
+import '../../../shared/widgets/empty_state.dart';
+import '../../../shared/widgets/error_state.dart';
+import '../../../shared/widgets/skeleton_loader.dart';
 
 class InventoryScreen extends StatefulWidget {
   const InventoryScreen({super.key});
@@ -20,318 +18,389 @@ class InventoryScreen extends StatefulWidget {
   State<InventoryScreen> createState() => _InventoryScreenState();
 }
 
-class _InventoryScreenState extends State<InventoryScreen> {
+class _InventoryScreenState extends State<InventoryScreen>
+    with SingleTickerProviderStateMixin {
+  late TabController _tabController;
+  final _searchController = TextEditingController();
+  String? _categoryFilter;
+  bool? _lowStockFilter;
+
   @override
   void initState() {
     super.initState();
+    _tabController = TabController(length: 3, vsync: this);
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      final p = context.read<InventoryProvider>();
-      p.loadItems();
-      p.loadCategories();
+      final provider = context.read<InventoryProvider>();
+      provider.loadItems();
+      provider.loadCategories();
+      provider.loadAlerts();
     });
   }
 
   @override
+  void dispose() {
+    _tabController.dispose();
+    _searchController.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('Inventaire'),
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.add),
+            tooltip: 'Nouveau produit',
+            onPressed: () {
+              // TODO: Dialog création produit
+            },
+          ),
+          PopupMenuButton<String>(
+            icon: const Icon(Icons.download),
+            tooltip: 'Importer',
+            itemBuilder: (context) => [
+              const PopupMenuItem(
+                value: 'reference',
+                child: Text('Depuis catalogue'),
+              ),
+              const PopupMenuItem(
+                value: 'bulk',
+                child: Text('Import en masse'),
+              ),
+            ],
+            onSelected: (value) {
+              // TODO: Import logic
+            },
+          ),
+        ],
+        bottom: TabBar(
+          controller: _tabController,
+          tabs: const [
+            Tab(text: 'Produits'),
+            Tab(text: 'Catégories'),
+            Tab(text: 'Alertes'),
+          ],
+        ),
+      ),
+      body: TabBarView(
+        controller: _tabController,
+        children: [
+          _buildProductsTab(context),
+          _buildCategoriesTab(context),
+          _buildAlertsTab(context),
+        ],
+      ),
+    );
+  }
+
+  // =========================================================================
+  // Produits
+  // =========================================================================
+
+  Widget _buildProductsTab(BuildContext context) {
     final provider = context.watch<InventoryProvider>();
 
-    return DefaultTabController(
-      length: 2,
-      child: Scaffold(
-        appBar: AppBar(
-          title: const Text('Stock'),
-          bottom: const TabBar(tabs: [Tab(text: 'Produits'), Tab(text: 'Ventes')]),
-          actions: [
-            IconButton(icon: const Icon(Icons.add), onPressed: () => _showCreateDialog()),
-          ],
-        ),
-        body: TabBarView(
-          children: [
-            _ProductsTab(provider: provider),
-            _SalesTab(provider: provider),
-          ],
-        ),
-      ),
-    );
-  }
-
-  void _showCreateDialog() {
-    final nameCtrl = TextEditingController();
-    final qtyCtrl = TextEditingController();
-    final priceCtrl = TextEditingController();
-    final thresholdCtrl = TextEditingController();
-    final unitCtrl = TextEditingController(text: 'boîte');
-    showDialog(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Nouveau produit'),
-        content: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              AppTextField(label: 'Nom', hint: 'Nom du produit', controller: nameCtrl),
-              const SizedBox(height: 12),
-              AppTextField(label: 'Quantité initiale', hint: 'Qté', controller: qtyCtrl, keyboardType: TextInputType.number),
-              const SizedBox(height: 12),
-              AppTextField(label: 'Prix de vente (FCFA)', hint: 'Prix', controller: priceCtrl, keyboardType: TextInputType.number),
-              const SizedBox(height: 12),
-              AppTextField(label: 'Seuil d\'alerte', hint: 'Seuil', controller: thresholdCtrl, keyboardType: TextInputType.number),
-              const SizedBox(height: 12),
-              AppTextField(label: 'Unité', hint: 'Unité', controller: unitCtrl),
-            ],
-          ),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Annuler')),
-          TextButton(
-            onPressed: () async {
-              if (nameCtrl.text.trim().isEmpty) return;
-              Navigator.pop(ctx);
-              final p = context.read<InventoryProvider>();
-              final ok = await p.createItem({
-                'name': nameCtrl.text.trim(),
-                'initial_quantity': double.tryParse(qtyCtrl.text) ?? 0,
-                if (priceCtrl.text.isNotEmpty) 'sale_price': double.tryParse(priceCtrl.text),
-                if (thresholdCtrl.text.isNotEmpty) 'alert_threshold': double.tryParse(thresholdCtrl.text),
-                'unit': unitCtrl.text.trim(),
-              });
-              if (mounted) AppSnackbars.success(context, ok ? 'Produit ajouté' : 'Erreur');
-            },
-            child: const Text('Ajouter'),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _ProductsTab extends StatelessWidget {
-  const _ProductsTab({required this.provider});
-  final InventoryProvider provider;
-
-  @override
-  Widget build(BuildContext context) {
-    if (provider.isLoading && provider.items.isEmpty) {
-      return ListView(children: List.generate(8, (_) => const SkeletonListItem()));
-    }
-    if (provider.items.isEmpty) {
-      return const EmptyState(icon: Icons.inventory_2_outlined, title: 'Aucun produit', subtitle: 'Ajoutez des produits au stock');
-    }
     return Column(
       children: [
-        Padding(
-          padding: const EdgeInsets.all(12),
-          child: TextField(
-            decoration: const InputDecoration(
-              labelText: 'Rechercher',
-              hintText: 'Nom du produit...',
-              prefixIcon: Icon(Icons.search),
-              border: OutlineInputBorder(),
-            ),
-            onChanged: (v) { provider.setSearchQuery(v); provider.loadItems(); },
-          ),
-        ),
-        Expanded(
-          child: RefreshIndicator(
-            onRefresh: () => provider.loadItems(),
-            child: ListView.separated(
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              itemCount: provider.items.length,
-              separatorBuilder: (_, __) => const SizedBox(height: 8),
-              itemBuilder: (context, index) {
-                final item = provider.items[index];
-                return _ItemCard(item: item).animate().fadeIn(delay: Duration(milliseconds: index * 30));
-              },
-            ),
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-class _ItemCard extends StatelessWidget {
-  const _ItemCard({required this.item});
-  final InventoryItem item;
-
-  @override
-  Widget build(BuildContext context) {
-    return Card(
-      child: ExpansionTile(
-        tilePadding: const EdgeInsets.symmetric(horizontal: 14),
-        title: Text(item.name, style: AppTextStyles.bodyMedium),
-        subtitle: Text(
-          '${item.quantity} ${item.unit ?? ''}${item.isLowStock ? ' • STOCK BAS' : ''}',
-          style: AppTextStyles.bodySmall.copyWith(
-            color: item.isLowStock ? AppColors.statusUrgent : AppColors.textSecondary,
-          ),
-        ),
-        trailing: item.salePrice != null
-            ? Text(MoneyUtils.formatMoney(item.salePrice!), style: AppTextStyles.bodySmall)
-            : null,
-        children: [
-          if (item.description != null) ListTile(dense: true, title: Text(item.description!)),
-          if (item.expiryDate != null) ListTile(dense: true, title: Text('Péremption: ${item.expiryDate}')),
-          ButtonBar(
-            children: [
-              TextButton.icon(
-                icon: const Icon(Icons.swap_horiz, size: 18),
-                label: const Text('Ajuster'),
-                onPressed: () => _showAdjustDialog(context),
-              ),
-              TextButton.icon(
-                icon: const Icon(Icons.archive, size: 18),
-                label: const Text('Archiver'),
-                onPressed: () async {
-                  await context.read<InventoryProvider>().archiveItem(item.id);
-                },
-              ),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-
-  void _showAdjustDialog(BuildContext context) {
-    final qtyCtrl = TextEditingController();
-    showDialog(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Ajustement de stock'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            AppTextField(label: 'Quantité', hint: 'Quantité', controller: qtyCtrl, keyboardType: TextInputType.number),
-            const SizedBox(height: 8),
-            const Text('Type:'),
-            const SizedBox(height: 8),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-              children: [
-                ElevatedButton(
-                  onPressed: () => _doAdjust(context, ctx, 'IN', double.tryParse(qtyCtrl.text) ?? 0, 'PURCHASE'),
-                  child: const Text('Entrée'),
-                ),
-                ElevatedButton(
-                  onPressed: () => _doAdjust(context, ctx, 'OUT', double.tryParse(qtyCtrl.text) ?? 0, 'INTERNAL_USE'),
-                  style: ElevatedButton.styleFrom(backgroundColor: AppColors.statusUrgent),
-                  child: const Text('Sortie'),
-                ),
-              ],
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  void _doAdjust(BuildContext context, BuildContext dialogCtx, String type, double qty, String reason) async {
-    Navigator.pop(dialogCtx);
-    if (qty <= 0) return;
-    final ok = await context.read<InventoryProvider>().adjustStock(
-      item.id,
-      movementType: type,
-      quantity: qty,
-      reason: reason,
-    );
-    if (context.mounted) AppSnackbars.success(context, ok ? 'Stock ajusté' : 'Erreur');
-  }
-}
-
-class _SalesTab extends StatelessWidget {
-  const _SalesTab({required this.provider});
-  final InventoryProvider provider;
-
-  @override
-  Widget build(BuildContext context) {
-    return Column(
-      children: [
+        // Barre de recherche + filtres
         Padding(
           padding: const EdgeInsets.all(16),
-          child: AppButton(
-            text: 'Enregistrer une vente',
-            onPressed: () => _showSaleDialog(context),
-            icon: Icons.point_of_sale,
-          ),
-        ),
-        FutureBuilder(
-          future: provider.loadSales(),
-          builder: (context, _) {
-            if (provider.sales.isEmpty) {
-              return const Expanded(child: EmptyState(icon: Icons.receipt_long_outlined, title: 'Aucune vente', subtitle: 'Enregistrez vos ventes ici'));
-            }
-            return Expanded(
-              child: ListView.builder(
-                itemCount: provider.sales.length,
-                itemBuilder: (context, index) {
-                  final s = provider.sales[index];
-                  return Card(
-                    margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-                    child: ListTile(
-                      title: Text(s.itemName ?? 'Produit'),
-                      subtitle: Text('Qté: ${s.quantitySold} • ${MoneyUtils.formatMoney(s.amountPaid)}'),
-                      trailing: s.hasAnomalyFlag
-                          ? const Icon(Icons.warning, color: AppColors.statusUrgent, size: 20)
-                          : null,
-                    ),
-                  );
+          child: Column(
+            children: [
+              TextField(
+                controller: _searchController,
+                decoration: InputDecoration(
+                  hintText: 'Rechercher un produit...',
+                  prefixIcon: const Icon(Icons.search),
+                  suffixIcon: _searchController.text.isNotEmpty
+                      ? IconButton(
+                    icon: const Icon(Icons.clear),
+                    onPressed: () {
+                      _searchController.clear();
+                      provider.loadItems();
+                    },
+                  )
+                      : null,
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                ),
+                onChanged: (value) {
+                  provider.loadItems(search: value, category: _categoryFilter);
                 },
               ),
-            );
-          },
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  FilterChip(
+                    label: const Text('Stock bas'),
+                    selected: _lowStockFilter == true,
+                    onSelected: (selected) {
+                      setState(() {
+                        _lowStockFilter = selected ? true : null;
+                      });
+                      provider.loadItems(
+                        search: _searchController.text,
+                        lowStock: _lowStockFilter,
+                      );
+                    },
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: DropdownButtonFormField<String>(
+                      value: _categoryFilter,
+                      decoration: InputDecoration(
+                        hintText: 'Toutes catégories',
+                        contentPadding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 8,
+                        ),
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                      ),
+                      items: [
+                        const DropdownMenuItem(value: null, child: Text('Toutes')),
+                        ...provider.categories.map(
+                              (c) => DropdownMenuItem(value: c.id, child: Text(c.nameFr)),
+                        ),
+                      ],
+                      onChanged: (value) {
+                        setState(() => _categoryFilter = value);
+                        provider.loadItems(
+                          search: _searchController.text,
+                          category: value,
+                        );
+                      },
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
         ),
+
+        // Liste produits
+        Expanded(child: _buildProductsList(context, provider)),
       ],
     );
   }
 
-  void _showSaleDialog(BuildContext context) {
-    final qtyCtrl = TextEditingController(text: '1');
-    final amountCtrl = TextEditingController();
-    String? selectedItemId;
-    final items = provider.items;
-
-    showDialog(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setState) => AlertDialog(
-          title: const Text('Nouvelle vente'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              DropdownButtonFormField<String>(
-                decoration: const InputDecoration(labelText: 'Produit', border: OutlineInputBorder()),
-                value: selectedItemId,
-                items: items.map((i) => DropdownMenuItem(value: i.id, child: Text(i.name))).toList(),
-                onChanged: (v) => setState(() {
-                  selectedItemId = v;
-                  final item = items.firstWhere((i) => i.id == v);
-                  amountCtrl.text = item.salePrice?.toStringAsFixed(0) ?? '';
-                }),
-              ),
-              const SizedBox(height: 12),
-              AppTextField(label: 'Quantité', hint: 'Qté', controller: qtyCtrl, keyboardType: TextInputType.number),
-              const SizedBox(height: 12),
-              AppTextField(label: 'Montant (FCFA)', hint: 'Montant', controller: amountCtrl, keyboardType: TextInputType.number),
-            ],
+  Widget _buildProductsList(BuildContext context, InventoryProvider provider) {
+    switch (provider.listState) {
+      case ViewState.loading:
+        return const Padding(
+          padding: EdgeInsets.all(16),
+          child: ListSkeleton(itemCount: 8),
+        );
+      case ViewState.error:
+        return ErrorState.generic(
+          message: provider.listFailure?.message,
+          onRetry: () => provider.loadItems(),
+        );
+      case ViewState.success:
+        if (provider.items.isEmpty) {
+          return EmptyState(
+            icon: Icons.inventory_2,
+            title: 'Aucun produit',
+            description: 'Ajoutez votre premier produit au stock.',
+            actionLabel: 'Ajouter un produit',
+            onAction: () {
+              // TODO: Dialog création
+            },
+          );
+        }
+        return RefreshIndicator(
+          onRefresh: () => provider.loadItems(),
+          child: ListView.builder(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            itemCount: provider.items.length,
+            itemBuilder: (context, index) {
+              final item = provider.items[index];
+              return _buildProductCard(context, item);
+            },
           ),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Annuler')),
-            TextButton(
-              onPressed: () async {
-                if (selectedItemId == null) return;
-                Navigator.pop(ctx);
-                final ok = await provider.recordSale(
-                  itemId: selectedItemId!,
-                  quantitySold: double.tryParse(qtyCtrl.text) ?? 1,
-                  amountPaid: double.tryParse(amountCtrl.text) ?? 0,
-                );
-                if (context.mounted) AppSnackbars.success(context, ok ? 'Vente enregistrée' : 'Erreur');
-              },
-              child: const Text('Vendre'),
-            ),
+        );
+      case ViewState.initial:
+        return const SizedBox.shrink();
+    }
+  }
+
+  Widget _buildProductCard(BuildContext context, InventoryItemModel item) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+    final isLowStock = item.isLowStock;
+
+    return Card(
+      margin: const EdgeInsets.only(bottom: 8),
+      child: ListTile(
+        leading: CircleAvatar(
+          backgroundColor: isLowStock
+              ? AppColors.error.withOpacity(0.1)
+              : colorScheme.primaryContainer,
+          child: Icon(
+            Icons.inventory_2,
+            color: isLowStock ? AppColors.error : colorScheme.onPrimaryContainer,
+          ),
+        ),
+        title: Text(item.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+        subtitle: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(item.category ?? 'Sans catégorie'),
+            if (item.expiryDate != null)
+              Text(
+                'Expire: ${item.expiryDate}',
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: AppColors.warning,
+                ),
+              ),
           ],
         ),
+        trailing: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          crossAxisAlignment: CrossAxisAlignment.end,
+          children: [
+            Text(
+              '${item.quantity} ${item.unit ?? ''}',
+              style: theme.textTheme.titleMedium?.copyWith(
+                fontWeight: FontWeight.bold,
+                color: isLowStock ? AppColors.error : null,
+              ),
+            ),
+            if (item.salePrice != null)
+              Text(
+                '${item.salePrice} FCFA',
+                style: theme.textTheme.bodySmall,
+              ),
+          ],
+        ),
+        onTap: () {
+          // TODO: Navigation vers détail
+        },
+      ),
+    );
+  }
+
+  // =========================================================================
+  // Catégories
+  // =========================================================================
+
+  Widget _buildCategoriesTab(BuildContext context) {
+    final provider = context.watch<InventoryProvider>();
+
+    if (provider.categories.isEmpty) {
+      return const EmptyState(
+        icon: Icons.category,
+        title: 'Aucune catégorie',
+        description: 'Les catégories seront chargées depuis l\'API.',
+      );
+    }
+
+    return ListView.builder(
+      padding: const EdgeInsets.all(16),
+      itemCount: provider.categories.length,
+      itemBuilder: (context, index) {
+        final category = provider.categories[index];
+        return Card(
+          margin: const EdgeInsets.only(bottom: 8),
+          child: ListTile(
+            leading: CircleAvatar(
+              backgroundColor: Theme.of(context).colorScheme.primaryContainer,
+              child: const Icon(Icons.category),
+            ),
+            title: Text(category.nameFr),
+            subtitle: Text(category.nameEn),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () {
+              setState(() => _categoryFilter = category.id);
+              _tabController.animateTo(0);
+              provider.loadItems(category: category.id);
+            },
+          ),
+        );
+      },
+    );
+  }
+
+  // =========================================================================
+  // Alertes
+  // =========================================================================
+
+  Widget _buildAlertsTab(BuildContext context) {
+    final provider = context.watch<InventoryProvider>();
+    final alerts = provider.alerts;
+
+    if (alerts == null) {
+      return const Center(child: CircularProgressIndicator());
+    }
+
+    if (alerts.lowStock.isEmpty && alerts.expiringSoon.isEmpty) {
+      return const EmptyState(
+        icon: Icons.check_circle_outline,
+        title: 'Aucune alerte',
+        description: 'Votre stock est en bon état.',
+      );
+    }
+
+    return RefreshIndicator(
+      onRefresh: () => provider.loadAlerts(),
+      child: ListView(
+        padding: const EdgeInsets.all(16),
+        children: [
+          if (alerts.lowStock.isNotEmpty) ...[
+            Text(
+              'Stock bas (${alerts.lowStock.length})',
+              style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                color: AppColors.error,
+              ),
+            ),
+            const SizedBox(height: 12),
+            ...alerts.lowStock.map((a) => _buildAlertCard(context, a, isLowStock: true)),
+            const SizedBox(height: 24),
+          ],
+          if (alerts.expiringSoon.isNotEmpty) ...[
+            Text(
+              'Péremption proche (${alerts.expiringSoon.length})',
+              style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                color: AppColors.warning,
+              ),
+            ),
+            const SizedBox(height: 12),
+            ...alerts.expiringSoon.map((a) => _buildAlertCard(context, a, isLowStock: false)),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildAlertCard(
+      BuildContext context,
+      StockAlertModel alert, {
+        required bool isLowStock,
+      }) {
+    final theme = Theme.of(context);
+
+    return Card(
+      margin: const EdgeInsets.only(bottom: 8),
+      color: isLowStock
+          ? AppColors.error.withOpacity(0.05)
+          : AppColors.warning.withOpacity(0.05),
+      child: ListTile(
+        leading: Icon(
+          isLowStock ? Icons.inventory_2 : Icons.timer,
+          color: isLowStock ? AppColors.error : AppColors.warning,
+        ),
+        title: Text(alert.name),
+        subtitle: isLowStock
+            ? Text('Quantité: ${alert.quantity} ${alert.unit ?? ''}')
+            : Text(
+          'Expire dans ${alert.daysUntilExpiry ?? '?'} jours',
+          style: TextStyle(color: AppColors.warning),
+        ),
+        trailing: const Icon(Icons.chevron_right),
       ),
     );
   }

@@ -1,159 +1,157 @@
-import 'package:flutter/material.dart';
-import 'package:vetcompagnon/core/theme/app_colors.dart';
-import 'package:vetcompagnon/config/app_config.dart';
+/// Modèle de proposition de rendez-vous.
+library;
 
-class AppointmentProposal {
+import 'package:equatable/equatable.dart';
+
+import 'summary_models.dart';
+//import 'user_model.dart';
+
+/// Statut de la proposition.
+enum ProposalStatus {
+  pending('PENDING'),
+  accepted('ACCEPTED'),
+  rescheduled('RESCHEDULED'),
+  rejected('REJECTED');
+
+  final String value;
+  const ProposalStatus(this.value);
+
+  static ProposalStatus fromString(String? value) {
+    return ProposalStatus.values.firstWhere(
+          (status) => status.value == value?.toUpperCase(),
+      orElse: () => ProposalStatus.pending,
+    );
+  }
+}
+
+/// Modèle de proposition de rendez-vous.
+class AppointmentProposalModel extends Equatable {
   final String id;
-  final ProposalClient? client;
-  final ProposalAnimal? animal;
-  final String proposedDate;
+  final UserSummaryModel? client;
+  final AnimalSummaryModel? animal;
+  final DateTime proposedDate;
   final String motif;
   final String status;
+  final DateTime? newDate;
+  final DateTime createdAt;
 
-  const AppointmentProposal({
+  const AppointmentProposalModel({
     required this.id,
     this.client,
     this.animal,
     required this.proposedDate,
     required this.motif,
     required this.status,
+    this.newDate,
+    required this.createdAt,
   });
 
-  factory AppointmentProposal.fromJson(Map<String, dynamic> json) {
-    return AppointmentProposal(
-      id: json['id']?.toString() ?? '',
+  factory AppointmentProposalModel.fromJson(Map<String, dynamic> json) {
+    return AppointmentProposalModel(
+      id: json['id'] as String,
       client: json['client'] != null
-          ? ProposalClient.fromJson(json['client'] as Map<String, dynamic>)
+          ? UserSummaryModel.fromJson(json['client'] as Map<String, dynamic>)
           : null,
       animal: json['animal'] != null
-          ? ProposalAnimal.fromJson(json['animal'] as Map<String, dynamic>)
+          ? AnimalSummaryModel.fromJson(json['animal'] as Map<String, dynamic>)
           : null,
-      proposedDate: json['proposed_date']?.toString() ??
-          json['proposedDate']?.toString() ??
-          '',
-      motif: json['motif']?.toString() ?? '',
-      status: json['status']?.toString() ?? 'PENDING',
+      proposedDate: DateTime.parse(json['proposed_date'] as String),
+      motif: json['motif'] as String,
+      status: json['status'] as String,
+      newDate: json['new_date'] != null
+          ? DateTime.tryParse(json['new_date'] as String)
+          : null,
+      createdAt: DateTime.parse(json['created_at'] as String),
     );
   }
 
   Map<String, dynamic> toJson() {
     return {
       'id': id,
-      'client': client?.toJson(),
-      'animal': animal?.toJson(),
-      'proposed_date': proposedDate,
+      if (client != null) 'client': client!.toJson(),
+      if (animal != null) 'animal': animal!.toJson(),
+      'proposed_date': proposedDate.toIso8601String(),
       'motif': motif,
       'status': status,
+      if (newDate != null) 'new_date': newDate!.toIso8601String(),
+      'created_at': createdAt.toIso8601String(),
     };
   }
 
-  DateTime? get dateTime => DateTime.tryParse(proposedDate);
-
-  String get statusLabel {
-    switch (status) {
-      case 'PENDING':
-        return 'En attente';
-      case 'ACCEPTED':
-        return 'Accepté';
-      case 'RESCHEDULED':
-        return 'Reprogrammé';
-      case 'REJECTED':
-        return 'Refusé';
-      default:
-        return status;
-    }
-  }
-
-  Color get statusColor {
-    switch (status) {
-      case 'PENDING':
-        return AppColors.statusPending;
-      case 'ACCEPTED':
-        return AppColors.statusActive;
-      case 'RESCHEDULED':
-        return AppColors.statusInProgress;
-      case 'REJECTED':
-        return AppColors.statusCanceled;
-      default:
-        return Colors.grey;
-    }
-  }
-}
-
-class ProposalClient {
-  final String id;
-  final String fullName;
-  final String? photoUrl;
-
-  const ProposalClient({
-    required this.id,
-    required this.fullName,
-    this.photoUrl,
-  });
-
-  factory ProposalClient.fromJson(Map<String, dynamic> json) {
-    return ProposalClient(
-      id: json['id']?.toString() ?? '',
-      fullName: json['full_name']?.toString() ??
-          json['fullName']?.toString() ??
-          '',
-      photoUrl: json['photo_url']?.toString(),
+  AppointmentProposalModel copyWith({
+    String? id,
+    UserSummaryModel? client,
+    AnimalSummaryModel? animal,
+    DateTime? proposedDate,
+    String? motif,
+    String? status,
+    DateTime? newDate,
+    DateTime? createdAt,
+  }) {
+    return AppointmentProposalModel(
+      id: id ?? this.id,
+      client: client ?? this.client,
+      animal: animal ?? this.animal,
+      proposedDate: proposedDate ?? this.proposedDate,
+      motif: motif ?? this.motif,
+      status: status ?? this.status,
+      newDate: newDate ?? this.newDate,
+      createdAt: createdAt ?? this.createdAt,
     );
   }
 
-  Map<String, dynamic> toJson() {
-    return {
-      'id': id,
-      'full_name': fullName,
-      'photo_url': photoUrl,
-    };
-  }
+  /// Statut sous forme d'enum.
+  ProposalStatus get proposalStatus => ProposalStatus.fromString(status);
 
-  String? get displayPhotoUrl {
-    if (photoUrl == null || photoUrl!.isEmpty) return null;
-    if (photoUrl!.startsWith('http://') || photoUrl!.startsWith('https://')) {
-      return photoUrl;
-    }
-    return '${AppConfig.r2BaseUrl}$photoUrl';
-  }
+  /// Vérifie si la proposition est en attente.
+  bool get isPending => status == 'PENDING';
+
+  @override
+  List<Object?> get props =>
+      [id, client, animal, proposedDate, motif, status, newDate, createdAt];
 }
 
-class ProposalAnimal {
-  final String id;
-  final String name;
-  final String? species;
-  final String? photoUrl;
+/// Données pour créer une proposition.
+class ProposalFormData extends Equatable {
+  final String animalId;
+  final String proposedDate;
+  final String motif;
 
-  const ProposalAnimal({
-    required this.id,
-    required this.name,
-    this.species,
-    this.photoUrl,
+  const ProposalFormData({
+    required this.animalId,
+    required this.proposedDate,
+    required this.motif,
   });
-
-  factory ProposalAnimal.fromJson(Map<String, dynamic> json) {
-    return ProposalAnimal(
-      id: json['id']?.toString() ?? '',
-      name: json['name']?.toString() ?? '',
-      species: json['species']?.toString(),
-      photoUrl: json['photo_url']?.toString(),
-    );
-  }
 
   Map<String, dynamic> toJson() {
     return {
-      'id': id,
-      'name': name,
-      'species': species,
-      'photo_url': photoUrl,
+      'animal_id': animalId,
+      'proposed_date': proposedDate,
+      'motif': motif,
     };
   }
 
-  String? get displayPhotoUrl {
-    if (photoUrl == null || photoUrl!.isEmpty) return null;
-    if (photoUrl!.startsWith('http://') || photoUrl!.startsWith('https://')) {
-      return photoUrl;
-    }
-    return '${AppConfig.r2BaseUrl}$photoUrl';
+  @override
+  List<Object?> get props => [animalId, proposedDate, motif];
+}
+
+/// Données pour répondre à une proposition.
+class ProposalResponseData extends Equatable {
+  final String action; // ACCEPT ou RESCHEDULE
+  final String? newDate;
+
+  const ProposalResponseData({
+    required this.action,
+    this.newDate,
+  });
+
+  Map<String, dynamic> toJson() {
+    return {
+      'action': action,
+      if (newDate != null) 'new_date': newDate,
+    };
   }
+
+  @override
+  List<Object?> get props => [action, newDate];
 }

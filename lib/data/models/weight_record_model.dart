@@ -1,82 +1,114 @@
-class WeightRecordedBy {
-  final String id;
-  final String fullName;
-  final String role;
+/// Modèle d'enregistrement de pesée.
+library;
 
-  const WeightRecordedBy({
-    required this.id,
-    required this.fullName,
-    required this.role,
-  });
+import 'package:equatable/equatable.dart';
 
-  factory WeightRecordedBy.fromJson(Map<String, dynamic> json) {
-    return WeightRecordedBy(
-      id: json['id']?.toString() ?? '',
-      fullName: json['full_name']?.toString() ??
-          json['fullName']?.toString() ??
-          '',
-      role: json['role']?.toString() ?? '',
-    );
-  }
+//import 'user_model.dart';
+import 'summary_models.dart';
 
-  Map<String, dynamic> toJson() => {
-        'id': id,
-        'full_name': fullName,
-        'role': role,
-      };
-}
 
-class WeightRecord {
+/// Modèle d'enregistrement de pesée.
+class WeightRecordModel extends Equatable {
   final String id;
   final double weight;
   final String date;
-  final WeightRecordedBy? recordedBy;
+  final UserSummaryModel? recordedBy;
+  final double? currentWeight;
 
-  const WeightRecord({
+  const WeightRecordModel({
     required this.id,
     required this.weight,
     required this.date,
     this.recordedBy,
+    this.currentWeight,
   });
 
-  factory WeightRecord.fromJson(Map<String, dynamic> json) {
-    return WeightRecord(
-      id: json['id']?.toString() ?? '',
-      weight: _parseDouble(json['weight']) ?? 0.0,
-      date: json['date']?.toString() ?? '',
-      recordedBy: json['recorded_by'] is Map<String, dynamic>
-          ? WeightRecordedBy.fromJson(
-              json['recorded_by'] as Map<String, dynamic>)
+  factory WeightRecordModel.fromJson(Map<String, dynamic> json) {
+    return WeightRecordModel(
+      id: json['id'] as String,
+      weight: (json['weight'] as num).toDouble(),
+      date: json['date'] as String,
+      recordedBy: json['recorded_by'] != null
+          ? UserSummaryModel.fromJson(
+        json['recorded_by'] as Map<String, dynamic>,
+      )
           : null,
+      currentWeight: (json['current_weight'] as num?)?.toDouble(),
     );
   }
 
-  Map<String, dynamic> toJson() => {
-        'id': id,
-        'weight': weight,
-        'date': date,
-        if (recordedBy != null) 'recorded_by': recordedBy!.toJson(),
-      };
+  Map<String, dynamic> toJson() {
+    return {
+      'id': id,
+      'weight': weight,
+      'date': date,
+      if (recordedBy != null) 'recorded_by': recordedBy!.toJson(),
+      if (currentWeight != null) 'current_weight': currentWeight,
+    };
+  }
 
-  WeightRecord copyWith({
-    String? id,
-    double? weight,
-    String? date,
-    WeightRecordedBy? recordedBy,
-  }) {
-    return WeightRecord(
-      id: id ?? this.id,
-      weight: weight ?? this.weight,
-      date: date ?? this.date,
-      recordedBy: recordedBy ?? this.recordedBy,
+  /// Date sous forme de DateTime.
+  DateTime? get dateTime => DateTime.tryParse(date);
+
+  @override
+  List<Object?> get props => [id, weight, date, recordedBy, currentWeight];
+}
+
+/// Données pour enregistrer une pesée.
+class WeightRecordData extends Equatable {
+  final double weight;
+  final String date;
+
+  const WeightRecordData({
+    required this.weight,
+    required this.date,
+  });
+
+  Map<String, dynamic> toJson() {
+    return {
+      'weight': weight,
+      'date': date,
+    };
+  }
+
+  @override
+  List<Object?> get props => [weight, date];
+}
+
+/// Historique de poids d'un animal.
+class WeightHistoryModel extends Equatable {
+  final String animalId;
+  final String animalName;
+  final double currentWeight;
+  final List<WeightRecordModel> records;
+
+  const WeightHistoryModel({
+    required this.animalId,
+    required this.animalName,
+    required this.currentWeight,
+    required this.records,
+  });
+
+  factory WeightHistoryModel.fromJson(Map<String, dynamic> json) {
+    return WeightHistoryModel(
+      animalId: json['animal_id'] as String,
+      animalName: json['animal_name'] as String,
+      currentWeight: (json['current_weight'] as num).toDouble(),
+      records: (json['records'] as List<dynamic>)
+          .map((e) => WeightRecordModel.fromJson(e as Map<String, dynamic>))
+          .toList(),
     );
   }
 
-  static double? _parseDouble(dynamic value) {
-    if (value == null) return null;
-    if (value is double) return value;
-    if (value is int) return value.toDouble();
-    if (value is num) return value.toDouble();
-    return double.tryParse(value.toString());
+  Map<String, dynamic> toJson() {
+    return {
+      'animal_id': animalId,
+      'animal_name': animalName,
+      'current_weight': currentWeight,
+      'records': records.map((e) => e.toJson()).toList(),
+    };
   }
+
+  @override
+  List<Object?> get props => [animalId, animalName, currentWeight, records];
 }

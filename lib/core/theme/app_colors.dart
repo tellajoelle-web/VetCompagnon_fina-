@@ -1,80 +1,135 @@
 import 'package:flutter/material.dart';
 
+/// Palette de couleurs de l'application VetCompagnon.
+///
+/// Thème vert vétérinaire avec accents orangés pour les CTA.
+/// Supporte les modes clair et sombre.
 class AppColors {
   AppColors._();
 
-  // --- Vert principal ---
-  static const Color primary = Color(0xFF2E7D32);
-  static const Color primaryLight = Color(0xFF60AD5E);
-  static const Color primaryDark = Color(0xFF005005);
-  static const Color primaryContainer = Color(0xFFC8E6C9);
-  static const Color onPrimary = Color(0xFFFFFFFF);
-  static const Color onPrimaryContainer = Color(0xFF002106);
+  // =========================================================================
+  // Couleurs primaires — Thème vert vétérinaire
+  // =========================================================================
 
-  // --- Secondaire (vert menthe) ---
-  static const Color secondary = Color(0xFF4CAF50);
-  static const Color secondaryLight = Color(0xFF80E083);
-  static const Color secondaryDark = Color(0xFF1B5E20);
-  static const Color secondaryContainer = Color(0xFFA5D6A7);
-  static const Color onSecondary = Color(0xFFFFFFFF);
-  static const Color onSecondaryContainer = Color(0xFF002106);
+  /// Vert principal (primaire).
+  static const Color primaryGreen = Color(0xFF2E7D5B);
 
-  // --- Surface ---
-  static const Color surface = Color(0xFFFFFBFF);
-  static const Color surfaceDim = Color(0xFFDAD8DB);
-  static const Color surfaceBright = Color(0xFFFFFBFF);
-  static const Color surfaceContainer = Color(0xFFF4F1F5);
-  static const Color surfaceContainerLow = Color(0xFFEEECEF);
-  static const Color surfaceContainerHigh = Color(0xFFEAE6EA);
-  static const Color onSurface = Color(0xFF1C1B1F);
-  static const Color onSurfaceVariant = Color(0xFF49454F);
+  /// Vert foncé (primaire variant).
+  static const Color primaryGreenDark = Color(0xFF1B5E40);
 
-  // --- Error ---
-  static const Color error = Color(0xFFBA1A1A);
-  static const Color errorContainer = Color(0xFFFFDAD6);
-  static const Color onError = Color(0xFFFFFFFF);
-  static const Color onErrorContainer = Color(0xFF410002);
+  /// Vert clair (primaire light).
+  static const Color primaryGreenLight = Color(0xFFA5D6B7);
 
-  // --- Success / Warning / Info ---
-  static const Color success = Color(0xFF2E7D32);
-  static const Color successContainer = Color(0xFFC8E6C9);
-  static const Color warning = Color(0xFFF57F17);
-  static const Color warningContainer = Color(0xFFFFE082);
-  static const Color info = Color(0xFF1565C0);
-  static const Color infoContainer = Color(0xFFBBDEFB);
+  /// Vert très clair (surface tint).
+  static const Color primaryGreenSurface = Color(0xFFE8F5E9);
 
-  // --- Outline / Border ---
-  static const Color outline = Color(0xFF7A757F);
-  static const Color outlineVariant = Color(0xFFCBC4CF);
+  // =========================================================================
+  // Couleurs d'accent
+  // =========================================================================
 
-  // --- Background ---
-  static const Color background = Color(0xFFFFFBFF);
-  static const Color onBackground = Color(0xFF1C1B1F);
+  /// Orange chaud pour les CTA.
+  static const Color accentOrange = Color(0xFFFF8C42);
 
-  // --- Texte ---
-  static const Color textPrimary = Color(0xFF1C1B1F);
-  static const Color textSecondary = Color(0xFF49454F);
-  static const Color textHint = Color(0xFF7A757F);
+  /// Orange foncé.
+  static const Color accentOrangeDark = Color(0xFFE67A30);
 
-  // --- Statuts ---
-  static const Color statusActive = Color(0xFF2E7D32);
-  static const Color statusPending = Color(0xFFF57F17);
-  static const Color statusSuspended = Color(0xFFBA1A1A);
-  static const Color statusCompleted = Color(0xFF1565C0);
-  static const Color statusCanceled = Color(0xFF757575);
-  static const Color statusUrgent = Color(0xFFD32F2F);
-  static const Color statusInProgress = Color(0xFF6A1B9A);
+  /// Orange clair.
+  static const Color accentOrangeLight = Color(0xFFFFCCBC);
 
-  // --- Chirurgie ---
-  static const Color surgery = Color(0xFFAD1457);
-  static const Color vaccination = Color(0xFF00695C);
-  static const Color emergency = Color(0xFFBF360C);
-  static const Color followUp = Color(0xFF4527A0);
-  static const Color grooming = Color(0xFF00838F);
-  static const Color radiology = Color(0xFF283593);
-  static const Color analysis = Color(0xFF4E342E);
+  // =========================================================================
+  // Couleurs sémantiques
+  // =========================================================================
 
-  // --- Gradients ---
-  static const LinearGradient primaryGradient =
-      LinearGradient(colors: [primary, primaryLight], begin: Alignment.topLeft, end: Alignment.bottomRight);
+  /// Couleur de succès.
+  static const Color success = Color(0xFF4CAF50);
+
+  /// Couleur d'erreur.
+  static const Color error = Color(0xFFE53935);
+
+  /// Couleur d'avertissement.
+  static const Color warning = Color(0xFFFFA726);
+
+  /// Couleur d'information.
+  static const Color info = Color(0xFF29B6F6);
+
+  // =========================================================================
+  // Couleurs neutres — Mode clair
+  // =========================================================================
+
+  /// Fond principal (mode clair).
+  static const Color backgroundLight = Color(0xFFF8FAF8);
+
+  /// Surface (mode clair).
+  static const Color surfaceLight = Color(0xFFFFFFFF);
+
+  /// Surface variant (mode clair).
+  static const Color surfaceVariantLight = Color(0xFFF1F5F2);
+
+  /// Texte principal (mode clair).
+  static const Color onBackgroundLight = Color(0xFF1A1A1A);
+
+  /// Texte secondaire (mode clair).
+  static const Color onSurfaceLight = Color(0xFF424242);
+
+  /// Texte tertiaire (mode clair).
+  static const Color onSurfaceVariantLight = Color(0xFF757575);
+
+  /// Bordure (mode clair).
+  static const Color outlineLight = Color(0xFFE0E0E0);
+
+  /// Bordure variant (mode clair).
+  static const Color outlineVariantLight = Color(0xFFEEEEEE);
+
+  // =========================================================================
+  // Couleurs neutres — Mode sombre
+  // =========================================================================
+
+  /// Fond principal (mode sombre).
+  static const Color backgroundDark = Color(0xFF0F1A14);
+
+  /// Surface (mode sombre).
+  static const Color surfaceDark = Color(0xFF1A2B22);
+
+  /// Surface variant (mode sombre).
+  static const Color surfaceVariantDark = Color(0xFF243529);
+
+  /// Texte principal (mode sombre).
+  static const Color onBackgroundDark = Color(0xFFE8F5E9);
+
+  /// Texte secondaire (mode sombre).
+  static const Color onSurfaceDark = Color(0xFFC8E6C9);
+
+  /// Texte tertiaire (mode sombre).
+  static const Color onSurfaceVariantDark = Color(0xFFA5D6B7);
+
+  /// Bordure (mode sombre).
+  static const Color outlineDark = Color(0xFF37474F);
+
+  /// Bordure variant (mode sombre).
+  static const Color outlineVariantDark = Color(0xFF2E3D34);
+
+  // =========================================================================
+  // Couleurs spécifiques au domaine vétérinaire
+  // =========================================================================
+
+  /// Couleur pour les statuts urgents.
+  static const Color urgent = Color(0xFFE53935);
+
+  /// Couleur pour les statuts normaux.
+  static const Color normal = Color(0xFF4CAF50);
+
+  /// Couleur pour les animaux (espèce canine).
+  static const Color dog = Color(0xFF8D6E63);
+
+  /// Couleur pour les animaux (espèce féline).
+  static const Color cat = Color(0xFFFFB74D);
+
+  /// Couleur pour les hospitalisations.
+  static const Color hospitalization = Color(0xFF7E57C2);
+
+  /// Couleur pour la comptabilité.
+  static const Color accounting = Color(0xFF26A69A);
+
+  /// Couleur pour l'inventaire.
+  static const Color inventory = Color(0xFF5C6BC0);
 }

@@ -1,250 +1,243 @@
+/// Repository de gestion des rendez-vous.
+library;
+
 import 'package:dio/dio.dart';
-import 'package:vetcompagnon/config/app_config.dart';
-import 'package:vetcompagnon/core/constants/api_endpoints.dart';
-import 'package:vetcompagnon/core/utils/result.dart';
-import 'package:vetcompagnon/data/models/appointment_model.dart';
 
+import '../../core/errors/exceptions.dart';
+import '../../core/errors/failures.dart';
+import '../../core/network/api_client.dart';
+import '../../core/utils/result.dart';
+import '../models/appointment_model.dart';
+import '../models/medical_record_model.dart';
+
+/// Repository de gestion des rendez-vous.
 class AppointmentRepository {
-  final Dio _dio;
-  AppointmentRepository(this._dio);
+  final ApiClient _apiClient;
 
-  String _url(String e) => '${AppConfig.baseUrl}${AppConfig.apiPrefix}$e';
-  String _id(String e, String id) => e.replaceAll('{id}', id);
+  AppointmentRepository({required ApiClient apiClient}) : _apiClient = apiClient;
 
-  // GET /appointments?start_date=&end_date=&status=
-  Future<Result<List<AppointmentModel>>> getAppointments({
+  // =========================================================================
+  // 📅 CRUD Rendez-vous
+  // =========================================================================
+
+  /// Crée un rendez-vous (VET/SUPERVISOR).
+  Future<Result<AppointmentModel>> createAppointment(
+      AppointmentFormData data,
+      ) async {
+    try {
+      final response = await _apiClient.post<Map<String, dynamic>>(
+        '/appointments',
+        data: data.toJson(),
+      );
+
+      final responseData = response.data?['data'] as Map<String, dynamic>? ?? {};
+      final appointmentData =
+          responseData['appointment'] as Map<String, dynamic>? ?? {};
+      return Result.success(AppointmentModel.fromJson(appointmentData));
+    } on DioException catch (e) {
+      return Result.error(_mapDioError(e));
+    } catch (e) {
+      return Result.error(_mapGenericError(e));
+    }
+  }
+
+  /// Modifie un rendez-vous (VET/SUPERVISOR).
+  Future<Result<AppointmentModel>> updateAppointment(
+      String id,
+      AppointmentUpdateData data,
+      ) async {
+    try {
+      final response = await _apiClient.patch<Map<String, dynamic>>(
+        '/appointments/$id',
+        data: data.toJson(),
+      );
+
+      final responseData = response.data?['data'] as Map<String, dynamic>? ?? {};
+      final appointmentData =
+          responseData['appointment'] as Map<String, dynamic>? ?? {};
+      return Result.success(AppointmentModel.fromJson(appointmentData));
+    } on DioException catch (e) {
+      return Result.error(_mapDioError(e));
+    } catch (e) {
+      return Result.error(_mapGenericError(e));
+    }
+  }
+
+  /// Annule un rendez-vous (VET/SUPERVISOR).
+  Future<Result<void>> cancelAppointment({
+    required String id,
+    required String cancelReason,
+  }) async {
+    try {
+      await _apiClient.patch(
+        '/appointments/$id/cancel',
+        data: {'cancel_reason': cancelReason},
+      );
+      return const Result.success(null);
+    } on DioException catch (e) {
+      return Result.error(_mapDioError(e));
+    } catch (e) {
+      return Result.error(_mapGenericError(e));
+    }
+  }
+
+  /// Clôture un rendez-vous (VET/SUPERVISOR).
+  Future<Result<void>> completeAppointment(String id) async {
+    try {
+      await _apiClient.patch('/appointments/$id/complete');
+      return const Result.success(null);
+    } on DioException catch (e) {
+      return Result.error(_mapDioError(e));
+    } catch (e) {
+      return Result.error(_mapGenericError(e));
+    }
+  }
+
+  /// Démarre un rendez-vous (VET/SUPERVISOR).
+  ///
+  /// Retourne le RDV mis à jour + la liste des actes médicaux initialisés.
+  Future<Result<AppointmentStartResponse>> startAppointment(String id) async {
+    try {
+      final response = await _apiClient.patch<Map<String, dynamic>>(
+        '/appointments/$id/start',
+      );
+
+      final data = response.data?['data'] as Map<String, dynamic>? ?? {};
+      return Result.success(AppointmentStartResponse.fromJson(data));
+    } on DioException catch (e) {
+      return Result.error(_mapDioError(e));
+    } catch (e) {
+      return Result.error(_mapGenericError(e));
+    }
+  }
+
+  /// Liste les rendez-vous de la clinique (VET/SUPERVISOR).
+  Future<Result<List<AppointmentModel>>> listAppointments({
     String? startDate,
     String? endDate,
     String? status,
   }) async {
     try {
-      final qp = <String, dynamic>{};
-      if (startDate != null) qp['start_date'] = startDate;
-      if (endDate != null) qp['end_date'] = endDate;
-      if (status != null && status.isNotEmpty) qp['status'] = status;
-      final res = await _dio.get(
-        _url(ApiEndpoints.appointments),
-        queryParameters: qp.isNotEmpty ? qp : null,
+      final response = await _apiClient.get<Map<String, dynamic>>(
+        '/appointments',
+        queryParameters: {
+          if (startDate != null) 'start_date': startDate,
+          if (endDate != null) 'end_date': endDate,
+          if (status != null) 'status': status,
+        },
       );
-      final data = res.data['data'];
-      final list = data is Map
-          ? (data['appointments'] as List? ?? [])
-          : (data as List? ?? []);
-      return Result.success(
-        list
-            .map((e) => AppointmentModel.fromJson(e as Map<String, dynamic>))
-            .toList(),
-      );
+
+      final data = response.data?['data'] as Map<String, dynamic>? ?? {};
+      final appointments = (data['appointments'] as List<dynamic>?)
+          ?.map(
+            (e) => AppointmentModel.fromJson(e as Map<String, dynamic>),
+      )
+          .toList() ??
+          [];
+
+      return Result.success(appointments);
     } on DioException catch (e) {
-      final msg = (e.response?.data is Map
-              ? e.response?.data['message']
-              : null) ??
-          e.message ??
-          'Erreur';
-      return Result.failure(
-        msg is String ? msg : msg.toString(),
-        e.response?.statusCode,
-      );
+      return Result.error(_mapDioError(e));
     } catch (e) {
-      return Result.failure('Erreur: $e');
+      return Result.error(_mapGenericError(e));
     }
   }
 
-  // GET /appointments/{id} → AppointmentModel
+  /// Détail d'un rendez-vous.
   Future<Result<AppointmentModel>> getAppointment(String id) async {
     try {
-      final res = await _dio.get(_url(_id(ApiEndpoints.appointmentDetail, id)));
-      final data = res.data['data'];
-      final appointmentJson = data is Map
-          ? (data['appointment'] as Map<String, dynamic>? ?? data as Map<String, dynamic>)
-          : (data as Map<String, dynamic>);
-      return Result.success(AppointmentModel.fromJson(appointmentJson));
-    } on DioException catch (e) {
-      final msg = (e.response?.data is Map
-              ? e.response?.data['message']
-              : null) ??
-          e.message ??
-          'Erreur';
-      return Result.failure(
-        msg is String ? msg : msg.toString(),
-        e.response?.statusCode,
+      final response = await _apiClient.get<Map<String, dynamic>>(
+        '/appointments/$id',
       );
+
+      final data = response.data?['data'] as Map<String, dynamic>? ?? {};
+      final appointmentData =
+          data['appointment'] as Map<String, dynamic>? ?? {};
+      return Result.success(AppointmentModel.fromJson(appointmentData));
+    } on DioException catch (e) {
+      return Result.error(_mapDioError(e));
     } catch (e) {
-      return Result.failure('Erreur: $e');
+      return Result.error(_mapGenericError(e));
     }
   }
 
-  // POST /appointments {animal_id, date, motif, type, signalement_id?} → AppointmentModel
-  Future<Result<AppointmentModel>> createAppointment({
-    required String animalId,
-    required String date,
-    required String motif,
-    required String type,
-    String? signalementId,
-  }) async {
+  /// Mes rendez-vous (CLIENT) — à venir et passés.
+  Future<Result<MyAppointmentsModel>> getMyAppointments() async {
     try {
-      final body = <String, dynamic>{
-        'animal_id': animalId,
-        'date': date,
-        'motif': motif,
-        'type': type,
-      };
-      if (signalementId != null && signalementId.isNotEmpty) {
-        body['signalement_id'] = signalementId;
-      }
-      final res = await _dio.post(
-        _url(ApiEndpoints.appointments),
-        data: body,
+      final response = await _apiClient.get<Map<String, dynamic>>(
+        '/me/appointments',
       );
-      final data = res.data['data'];
-      final appointmentJson = data is Map
-          ? (data['appointment'] as Map<String, dynamic>? ?? data as Map<String, dynamic>)
-          : (data as Map<String, dynamic>);
-      return Result.success(AppointmentModel.fromJson(appointmentJson));
+
+      final data = response.data?['data'] as Map<String, dynamic>? ?? {};
+      return Result.success(MyAppointmentsModel.fromJson(data));
     } on DioException catch (e) {
-      final msg = (e.response?.data is Map
-              ? e.response?.data['message']
-              : null) ??
-          e.message ??
-          'Erreur';
-      return Result.failure(
-        msg is String ? msg : msg.toString(),
-        e.response?.statusCode,
-      );
+      return Result.error(_mapDioError(e));
     } catch (e) {
-      return Result.failure('Erreur: $e');
+      return Result.error(_mapGenericError(e));
     }
   }
 
-  // PATCH /appointments/{id} {date?, motif?, type?} → AppointmentModel
-  Future<Result<AppointmentModel>> updateAppointment(
-    String id, {
-    String? date,
-    String? motif,
-    String? type,
-  }) async {
+  /// Résumé consolidé d'un rendez-vous (BFF).
+  Future<Result<AppointmentSummaryFullModel>> getAppointmentSummary(
+      String id,
+      ) async {
     try {
-      final body = <String, dynamic>{};
-      if (date != null) body['date'] = date;
-      if (motif != null) body['motif'] = motif;
-      if (type != null) body['type'] = type;
-      final res = await _dio.patch(
-        _url(_id(ApiEndpoints.appointmentDetail, id)),
-        data: body,
+      final response = await _apiClient.get<Map<String, dynamic>>(
+        '/appointments/$id/summary',
       );
-      final data = res.data['data'];
-      final appointmentJson = data is Map
-          ? (data['appointment'] as Map<String, dynamic>? ?? data as Map<String, dynamic>)
-          : (data as Map<String, dynamic>);
-      return Result.success(AppointmentModel.fromJson(appointmentJson));
+
+      final data = response.data?['data'] as Map<String, dynamic>? ?? {};
+      return Result.success(AppointmentSummaryFullModel.fromJson(data));
     } on DioException catch (e) {
-      final msg = (e.response?.data is Map
-              ? e.response?.data['message']
-              : null) ??
-          e.message ??
-          'Erreur';
-      return Result.failure(
-        msg is String ? msg : msg.toString(),
-        e.response?.statusCode,
-      );
+      return Result.error(_mapDioError(e));
     } catch (e) {
-      return Result.failure('Erreur: $e');
+      return Result.error(_mapGenericError(e));
     }
   }
 
-  // PATCH /appointments/{id}/cancel {cancel_reason} → void
-  Future<Result<void>> cancelAppointment(
-    String id, {
-    required String cancelReason,
-  }) async {
-    try {
-      await _dio.patch(
-        _url(_id(ApiEndpoints.cancelAppointment, id)),
-        data: {'cancel_reason': cancelReason},
-      );
-      return Result.success(null);
-    } on DioException catch (e) {
-      final msg = (e.response?.data is Map
-              ? e.response?.data['message']
-              : null) ??
-          e.message ??
-          'Erreur';
-      return Result.failure(
-        msg is String ? msg : msg.toString(),
-        e.response?.statusCode,
-      );
-    } catch (e) {
-      return Result.failure('Erreur: $e');
+  // =========================================================================
+  // 🛠️ Helpers
+  // =========================================================================
+
+  Failure _mapDioError(DioException e) {
+    final error = e.error;
+    if (error is ValidationException) {
+      return ValidationFailure(message: error.message, errors: error.errors);
     }
+    if (error is NotFoundException) return const NotFoundFailure();
+    if (error is ForbiddenException) return const ForbiddenFailure();
+    if (error is ServerException) {
+      return ServerFailure(message: error.message, statusCode: error.statusCode);
+    }
+    return ServerFailure(message: e.message ?? 'Erreur inconnue');
   }
 
-  // PATCH /appointments/{id}/complete → void
-  Future<Result<void>> completeAppointment(String id) async {
-    try {
-      await _dio.patch(_url(_id(ApiEndpoints.completeAppointment, id)));
-      return Result.success(null);
-    } on DioException catch (e) {
-      final msg = (e.response?.data is Map
-              ? e.response?.data['message']
-              : null) ??
-          e.message ??
-          'Erreur';
-      return Result.failure(
-        msg is String ? msg : msg.toString(),
-        e.response?.statusCode,
-      );
-    } catch (e) {
-      return Result.failure('Erreur: $e');
-    }
-  }
+  Failure _mapGenericError(Object e) => ServerFailure(message: e.toString());
+}
 
-  // PATCH /appointments/{id}/start → Map (has appointment + medical_acts)
-  Future<Result<Map<String, dynamic>>> startAppointment(String id) async {
-    try {
-      final res = await _dio.patch(
-        _url(_id(ApiEndpoints.startAppointment, id)),
-      );
-      final data = res.data['data'];
-      return Result.success(
-        data is Map ? Map<String, dynamic>.from(data) : <String, dynamic>{},
-      );
-    } on DioException catch (e) {
-      final msg = (e.response?.data is Map
-              ? e.response?.data['message']
-              : null) ??
-          e.message ??
-          'Erreur';
-      return Result.failure(
-        msg is String ? msg : msg.toString(),
-        e.response?.statusCode,
-      );
-    } catch (e) {
-      return Result.failure('Erreur: $e');
-    }
-  }
+/// Réponse du démarrage d'un rendez-vous.
+class AppointmentStartResponse {
+  final AppointmentModel appointment;
+  final List<MedicalActSummaryModel> medicalActs;
 
-  // GET /appointments/{id}/summary → Map
-  Future<Result<Map<String, dynamic>>> getAppointmentSummary(String id) async {
-    try {
-      final res = await _dio.get(
-        _url(_id(ApiEndpoints.appointmentSummary, id)),
-      );
-      final data = res.data['data'];
-      return Result.success(
-        data is Map ? Map<String, dynamic>.from(data) : <String, dynamic>{},
-      );
-    } on DioException catch (e) {
-      final msg = (e.response?.data is Map
-              ? e.response?.data['message']
-              : null) ??
-          e.message ??
-          'Erreur';
-      return Result.failure(
-        msg is String ? msg : msg.toString(),
-        e.response?.statusCode,
-      );
-    } catch (e) {
-      return Result.failure('Erreur: $e');
-    }
+  const AppointmentStartResponse({
+    required this.appointment,
+    required this.medicalActs,
+  });
+
+  factory AppointmentStartResponse.fromJson(Map<String, dynamic> json) {
+    return AppointmentStartResponse(
+      appointment: AppointmentModel.fromJson(
+        json['appointment'] as Map<String, dynamic>,
+      ),
+      medicalActs: (json['medical_acts'] as List<dynamic>?)
+          ?.map(
+            (e) => MedicalActSummaryModel.fromJson(
+          e as Map<String, dynamic>,
+        ),
+      )
+          .toList() ??
+          [],
+    );
   }
 }

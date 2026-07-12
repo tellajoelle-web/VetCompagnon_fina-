@@ -1,28 +1,114 @@
+/// Configuration globale de l'application VetCompagnon.
+///
+/// Contient toutes les constantes de configuration : URLs API,
+/// timeouts, clés OneSignal, etc.
 class AppConfig {
-  // --- Backend ---
-  static const String baseUrl =
-      'https://vetcompagnonapi-06zm-production.up.railway.app';
-  static const String apiPrefix = '/api/v1';
+  AppConfig._();
 
-  // --- OneSignal ---
-  static const String onesignalAppId =
-      '53ee147b-f499-488b-ab62-d3b799ac40dd';
+  // =========================================================================
+  // API
+  // =========================================================================
 
-  // --- R2 / CDN (préfixe pour les chemins relatifs) ---
-  static const String r2BaseUrl = 'https://cdn.vetcompagnon.com';
+  /// URL de base de l'API (production).
+  static const String apiBaseUrl =
+      'https://vetcompagnonapi-production.up.railway.app/api/v1';
 
-  // --- Délais ---
-  static const Duration connectTimeout = Duration(seconds: 15);
-  static const Duration receiveTimeout = Duration(seconds: 30);
-  static const Duration sendTimeout = Duration(seconds: 30);
+  /// Préfixe de version de l'API.
+  static const String apiVersion = 'v1';
 
-  // --- Token ---
-  static const Duration tokenRefreshThreshold = Duration(minutes: 2);
-  static const Duration pinSessionDuration = Duration(minutes: 30);
+  /// Délai d'attente par défaut pour les requêtes HTTP (en secondes).
+  static const int httpTimeoutSeconds = 30;
 
-  // --- Pagination défaut ---
-  static const int defaultPerPage = 20;
+  /// Délai d'attente pour les uploads de fichiers (en secondes).
+  static const int uploadTimeoutSeconds = 60;
 
-  // --- App ---
-  static const String appName = 'VetCompagnon';
+  /// Durée de vie du cache local par défaut (en minutes).
+  static const int cacheDurationMinutes = 5;
+
+  // =========================================================================
+  // Authentification
+  // =========================================================================
+
+  /// Durée de vie du token d'accès (en secondes).
+  static const int accessTokenLifetimeSeconds = 900; // 15 minutes
+
+  /// Durée de vie du token de session PIN (en secondes).
+  static const int pinSessionLifetimeSeconds = 1800; // 30 minutes
+
+  // =========================================================================
+  // OneSignal
+  // =========================================================================
+
+  /// App ID OneSignal pour les notifications push.
+  static const String oneSignalAppId = '53ee147b-f499-488b-ab62-d3b799ac40dd';
+
+  // =========================================================================
+  // Stockage
+  // =========================================================================
+
+  /// Clés utilisées dans le stockage sécurisé.
+  static const String keyAccessToken = 'access_token';
+  static const String keyRefreshToken = 'refresh_token';
+  static const String keyPinSessionToken = 'pin_session_token';
+  static const String keyUserId = 'user_id';
+  static const String keyUserRole = 'user_role';
+  static const String keyUserEmail = 'user_email';
+  static const String keyIsLoggedIn = 'is_logged_in';
+  static const String keyIsEmailVerified = 'is_email_verified';
+  static const String keyIsSetupCompleted = 'is_setup_completed';
+  static const String keyIsPinSet = 'is_pin_set';
+  static const String keyClinicId = 'clinic_id';
+  static const String keySupplierId = 'supplier_id';
+  static const String keyThemeMode = 'theme_mode';
+  static const String keyLocale = 'locale';
+
+  // =========================================================================
+  // Pagination
+  // =========================================================================
+
+  /// Nombre d'éléments par page par défaut.
+  static const int defaultPageSize = 15;
+
+  /// Nombre d'éléments par page pour les campagnes (CLIENT).
+  static const int campaignPageSizeClient = 20;
+
+  /// Nombre d'éléments par page pour les campagnes (VET/SUPPLIER).
+  static const int campaignPageSizePro = 50;
+
+  /// Nombre d'éléments par page pour la comptabilité.
+  static const int accountingPageSize = 20;
+
+  // =========================================================================
+  // Upload
+  // =========================================================================
+
+  /// Taille maximale d'une photo d'animal (en bytes).
+  static const int maxAnimalPhotoSize = 5 * 1024 * 1024; // 5 MB
+
+  /// Taille maximale d'une photo de profil (en bytes).
+  static const int maxProfilePhotoSize = 2 * 1024 * 1024; // 2 MB
+
+  /// Taille maximale d'un document (PDF/DOCX) (en bytes).
+  static const int maxDocumentSize = 2 * 1024 * 1024; // 2 MB
+
+  /// Taille maximale d'une image de document (en bytes).
+  static const int maxDocumentImageSize = 512 * 1024; // 512 KB
+
+  /// Formats d'image autorisés.
+  static const List<String> allowedImageFormats = [
+    'jpg',
+    'jpeg',
+    'png',
+    'webp',
+    'gif',
+  ];
+
+  /// Formats de document autorisés.
+  static const List<String> allowedDocumentFormats = [
+    'pdf',
+    'docx',
+    'jpg',
+    'jpeg',
+    'png',
+  ];
 }

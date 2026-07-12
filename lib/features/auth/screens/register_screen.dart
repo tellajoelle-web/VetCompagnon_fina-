@@ -1,17 +1,22 @@
-import 'package:flutter/material.dart';
-import 'package:provider/provider.dart';
-import 'package:vetcompagnon/providers/auth_provider.dart';
-import 'package:vetcompagnon/features/auth/screens/login_screen.dart';
-import 'package:vetcompagnon/shared/feedback/snackbars.dart';
-import 'package:vetcompagnon/core/theme/app_colors.dart';
-import 'package:vetcompagnon/core/theme/app_text_styles.dart';
-import 'package:vetcompagnon/shared/widgets/app_button.dart';
-import 'package:vetcompagnon/shared/widgets/app_text_field.dart';
+/// Écran d'inscription — Création de compte.
+///
+/// Fonctionnalités :
+/// - Sélection du rôle (CLIENT, VET, SUPPLIER)
+/// - Validation email/password/confirmation
+/// - Lien vers login
+library;
 
+import 'package:flutter/material.dart';
+import 'package:go_router/go_router.dart';
+import 'package:provider/provider.dart';
+
+import '../../../config/app_routes.dart';
+import '../../../providers/auth_provider.dart';
+import '../../../shared/feedback/snackbars.dart';
+
+/// Écran d'inscription.
 class RegisterScreen extends StatefulWidget {
   const RegisterScreen({super.key});
-
-  static const String routeName = '/register';
 
   @override
   State<RegisterScreen> createState() => _RegisterScreenState();
@@ -23,16 +28,15 @@ class _RegisterScreenState extends State<RegisterScreen> {
   final _lastNameController = TextEditingController();
   final _emailController = TextEditingController();
   final _passwordController = TextEditingController();
-  final _passwordConfirmationController = TextEditingController();
+  final _confirmPasswordController = TextEditingController();
+  String _selectedRole = 'CLIENT';
   bool _obscurePassword = true;
   bool _obscureConfirmPassword = true;
-  bool _isLoading = false;
-  String _selectedRole = 'VET';
 
   final List<Map<String, String>> _roles = [
-    {'value': 'VET', 'label': 'Vétérinaire', 'icon': 'stethoscope'},
-    {'value': 'SUPERVISOR', 'label': 'Superviseur', 'icon': 'supervisor_account'},
-    {'value': 'SUPPLIER', 'label': 'Fournisseur', 'icon': 'local_shipping'},
+    {'value': 'CLIENT', 'label': 'Client', 'icon': '🐾'},
+    {'value': 'VET', 'label': 'Vétérinaire', 'icon': '⚕️'},
+    {'value': 'SUPPLIER', 'label': 'Fournisseur', 'icon': '📦'},
   ];
 
   @override
@@ -41,399 +45,251 @@ class _RegisterScreenState extends State<RegisterScreen> {
     _lastNameController.dispose();
     _emailController.dispose();
     _passwordController.dispose();
-    _passwordConfirmationController.dispose();
+    _confirmPasswordController.dispose();
     super.dispose();
   }
 
-  void _showRoleSelector() {
-    showModalBottomSheet<void>(
-      context: context,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-      ),
-      builder: (context) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Center(
-                child: Container(
-                  width: 40,
-                  height: 4,
-                  decoration: BoxDecoration(
-                    color: AppColors.outlineVariant,
-                    borderRadius: BorderRadius.circular(2),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 20),
-              Text(
-                'Sélectionnez votre rôle',
-                style: AppTextStyles.headlineSmall.copyWith(
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-              const SizedBox(height: 16),
-              ..._roles.map((role) => _buildRoleOption(role)),
-              const SizedBox(height: 8),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildRoleOption(Map<String, String> role) {
-    final isSelected = _selectedRole == role['value'];
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 8),
-      child: Material(
-        color: isSelected
-            ? AppColors.primary.withOpacity(0.1)
-            : Colors.transparent,
-        borderRadius: BorderRadius.circular(12),
-        child: InkWell(
-          borderRadius: BorderRadius.circular(12),
-          onTap: () {
-            setState(() => _selectedRole = role['value']!);
-            Navigator.pop(context);
-          },
-          child: Container(
-            padding: const EdgeInsets.symmetric(
-              horizontal: 16,
-              vertical: 14,
-            ),
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(
-                color: isSelected ? AppColors.primary : AppColors.outlineVariant,
-                width: isSelected ? 1.5 : 1,
-              ),
-            ),
-            child: Row(
-              children: [
-                Container(
-                  width: 40,
-                  height: 40,
-                  decoration: BoxDecoration(
-                    color: isSelected
-                        ? AppColors.primary
-                        : AppColors.surface,
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                  child: Icon(
-                    _getRoleIcon(role['icon']!),
-                    size: 20,
-                    color: isSelected ? Colors.white : AppColors.textSecondary,
-                  ),
-                ),
-                const SizedBox(width: 14),
-                Expanded(
-                  child: Text(
-                    role['label']!,
-                    style: AppTextStyles.bodyMedium.copyWith(
-                      color: isSelected
-                          ? AppColors.primary
-                          : AppColors.textPrimary,
-                      fontWeight:
-                          isSelected ? FontWeight.w600 : FontWeight.w400,
-                    ),
-                  ),
-                ),
-                if (isSelected)
-                  Icon(
-                    Icons.check_circle,
-                    color: AppColors.primary,
-                    size: 24,
-                  ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  IconData _getRoleIcon(String iconKey) {
-    switch (iconKey) {
-      case 'stethoscope':
-        return Icons.medical_services_rounded;
-      case 'supervisor_account':
-        return Icons.supervisor_account_rounded;
-      case 'local_shipping':
-        return Icons.local_shipping_rounded;
-      default:
-        return Icons.person_rounded;
-    }
-  }
-
-  String _getRoleLabel() {
-    final role = _roles.firstWhere((r) => r['value'] == _selectedRole);
-    return role['label']!;
-  }
-
-  Future<void> _register() async {
+  Future<void> _handleRegister() async {
     if (!_formKey.currentState!.validate()) return;
 
-    setState(() => _isLoading = true);
+    final authProvider = context.read<AuthProvider>();
+    authProvider.clearFailure();
 
-    try {
-      final authProvider = context.read<AuthProvider>();
-      await authProvider.register(
-        email: _emailController.text.trim(),
-        password: _passwordController.text,
-        passwordConfirmation: _passwordConfirmationController.text,
-        firstName: _firstNameController.text.trim(),
-        lastName: _lastNameController.text.trim(),
-        role: _selectedRole,
+    await authProvider.register(
+      email: _emailController.text.trim(),
+      password: _passwordController.text,
+      role: _selectedRole,
+      firstName: _firstNameController.text.trim().isEmpty
+          ? null
+          : _firstNameController.text.trim(),
+      lastName: _lastNameController.text.trim().isEmpty
+          ? null
+          : _lastNameController.text.trim(),
+    );
+
+    if (!mounted) return;
+
+    if (authProvider.failure != null) {
+      AppSnackbars.error(context, authProvider.failure!.message);
+    } else {
+      AppSnackbars.success(
+        context,
+        'Compte créé ! Vérifiez votre email.',
       );
-
-      if (!mounted) return;
-
-      AppSnackbars.success(context, 'Compte créé avec succès');
-      Navigator.of(context).pop();
-    } catch (e) {
-      if (!mounted) return;
-      AppSnackbars.error(context, e.toString());
-    } finally {
-      if (mounted) setState(() => _isLoading = false);
     }
   }
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+    final authProvider = context.watch<AuthProvider>();
+
     return Scaffold(
-      backgroundColor: AppColors.background,
       appBar: AppBar(
-        backgroundColor: AppColors.background,
+        title: const Text('Inscription'),
         elevation: 0,
-        iconTheme: IconThemeData(color: AppColors.textPrimary),
       ),
       body: SafeArea(
         child: Center(
           child: SingleChildScrollView(
-            padding: const EdgeInsets.symmetric(horizontal: 24),
+            padding: const EdgeInsets.all(24),
             child: Form(
               key: _formKey,
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
+                  // Titre
                   Text(
                     'Créer un compte',
-                    style: AppTextStyles.headlineLarge.copyWith(
-                      color: AppColors.textPrimary,
-                      fontWeight: FontWeight.w700,
+                    style: theme.textTheme.headlineMedium?.copyWith(
+                      fontWeight: FontWeight.bold,
                     ),
+                    textAlign: TextAlign.center,
                   ),
-                  const SizedBox(height: 4),
+                  const SizedBox(height: 8),
+
                   Text(
-                    'Rejoignez VetCompagnon en quelques étapes',
-                    style: AppTextStyles.bodyMedium.copyWith(
-                      color: AppColors.textSecondary,
+                    'Rejoignez VetCompagnon',
+                    style: theme.textTheme.bodyLarge?.copyWith(
+                      color: colorScheme.onSurfaceVariant,
                     ),
+                    textAlign: TextAlign.center,
+                  ),
+                  const SizedBox(height: 32),
+
+                  // Rôle
+                  Text(
+                    'Je suis un(e)',
+                    style: theme.textTheme.labelLarge,
+                  ),
+                  const SizedBox(height: 12),
+                  SegmentedButton<String>(
+                    segments: _roles
+                        .map(
+                          (role) => ButtonSegment(
+                        value: role['value']!,
+                        label: Text(role['label']!),
+                        icon: Text(role['icon']!, style: const TextStyle(fontSize: 20)),
+                      ),
+                    )
+                        .toList(),
+                    selected: {_selectedRole},
+                    onSelectionChanged: (value) {
+                      setState(() {
+                        _selectedRole = value.first;
+                      });
+                    },
                   ),
                   const SizedBox(height: 24),
 
-                  // Role selector
-                  Text(
-                    'Rôle',
-                    style: AppTextStyles.bodyMedium.copyWith(
-                      color: AppColors.textPrimary,
-                      fontWeight: FontWeight.w500,
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  Material(
-                    color: Colors.transparent,
-                    child: InkWell(
-                      borderRadius: BorderRadius.circular(12),
-                      onTap: _showRoleSelector,
-                      child: InputDecorator(
-                        decoration: InputDecoration(
-                          suffixIcon: Icon(
-                            Icons.arrow_drop_down_rounded,
-                            color: AppColors.textSecondary,
-                          ),
-                          border: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(12),
-                            borderSide: BorderSide(
-                              color: AppColors.outlineVariant,
-                              width: 1.5,
-                            ),
-                          ),
-                          enabledBorder: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(12),
-                            borderSide: BorderSide(
-                              color: AppColors.outlineVariant,
-                              width: 1.5,
-                            ),
-                          ),
-                          focusedBorder: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(12),
-                            borderSide: BorderSide(
-                              color: AppColors.primary,
-                              width: 1.5,
-                            ),
-                          ),
-                          contentPadding: const EdgeInsets.symmetric(
-                            horizontal: 16,
-                            vertical: 12,
-                          ),
-                        ),
-                        child: Text(
-                          _getRoleLabel(),
-                          style: AppTextStyles.bodyMedium.copyWith(
-                            color: AppColors.textPrimary,
-                          ),
-                        ),
+                  // Prénom
+                  TextFormField(
+                    controller: _firstNameController,
+                    textInputAction: TextInputAction.next,
+                    decoration: InputDecoration(
+                      labelText: 'Prénom (optionnel)',
+                      prefixIcon: const Icon(Icons.person_outline),
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(12),
                       ),
                     ),
                   ),
                   const SizedBox(height: 16),
 
-                  // Name fields
-                  Row(
-                    children: [
-                      Expanded(
-                        child: AppTextField(
-                          label: 'Prénom',
-                          hint: 'Jean (optionnel)',
-                          controller: _firstNameController,
-                          textInputAction: TextInputAction.next,
-                          prefixIcon: Icon(
-                            Icons.person_outlined,
-                            color: AppColors.textSecondary,
-                            size: 20,
-                          ),
-                        ),
+                  // Nom
+                  TextFormField(
+                    controller: _lastNameController,
+                    textInputAction: TextInputAction.next,
+                    decoration: InputDecoration(
+                      labelText: 'Nom (optionnel)',
+                      prefixIcon: const Icon(Icons.person_outline),
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(12),
                       ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: AppTextField(
-                          label: 'Nom *',
-                          hint: 'Dupont',
-                          controller: _lastNameController,
-                          textInputAction: TextInputAction.next,
-                          prefixIcon: Icon(
-                            Icons.person_outlined,
-                            color: AppColors.textSecondary,
-                            size: 20,
-                          ),
-                          validator: (value) {
-                            if (value == null || value.trim().isEmpty) {
-                              return 'Le nom est requis';
-                            }
-                            return null;
-                          },
-                        ),
-                      ),
-                    ],
+                    ),
                   ),
                   const SizedBox(height: 16),
 
-                  // Email field
-                  AppTextField(
-                    label: 'Email',
-                    hint: 'exemple@email.com',
+                  // Email
+                  TextFormField(
                     controller: _emailController,
                     keyboardType: TextInputType.emailAddress,
                     textInputAction: TextInputAction.next,
-                    prefixIcon: Icon(
-                      Icons.email_outlined,
-                      color: AppColors.textSecondary,
+                    decoration: InputDecoration(
+                      labelText: 'Email',
+                      hintText: 'exemple@email.com',
+                      prefixIcon: const Icon(Icons.email_outlined),
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(12),
+                      ),
                     ),
                     validator: (value) {
-                      if (value == null || value.trim().isEmpty) {
+                      if (value == null || value.isEmpty) {
                         return 'L\'email est requis';
                       }
-                      if (!value.contains('@')) {
-                        return 'Veuillez entrer un email valide';
+                      if (!RegExp(r'^[\w-\.]+@([\w-]+\.)+[\w-]{2,4}$')
+                          .hasMatch(value)) {
+                        return 'Format d\'email invalide';
                       }
                       return null;
                     },
                   ),
                   const SizedBox(height: 16),
 
-                  // Password field
-                  AppTextField(
-                    label: 'Mot de passe',
-                    hint: 'Au moins 8 caractères',
+                  // Password
+                  TextFormField(
                     controller: _passwordController,
                     obscureText: _obscurePassword,
                     textInputAction: TextInputAction.next,
-                    prefixIcon: Icon(
-                      Icons.lock_outlined,
-                      color: AppColors.textSecondary,
-                    ),
-                    suffixIcon: IconButton(
-                      icon: Icon(
-                        _obscurePassword
-                            ? Icons.visibility_off_outlined
-                            : Icons.visibility_outlined,
-                        color: AppColors.textSecondary,
+                    decoration: InputDecoration(
+                      labelText: 'Mot de passe',
+                      hintText: 'Minimum 6 caractères',
+                      prefixIcon: const Icon(Icons.lock_outline),
+                      suffixIcon: IconButton(
+                        icon: Icon(
+                          _obscurePassword
+                              ? Icons.visibility_off_outlined
+                              : Icons.visibility_outlined,
+                        ),
+                        onPressed: () {
+                          setState(() {
+                            _obscurePassword = !_obscurePassword;
+                          });
+                        },
                       ),
-                      onPressed: () {
-                        setState(() {
-                          _obscurePassword = !_obscurePassword;
-                        });
-                      },
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(12),
+                      ),
                     ),
                     validator: (value) {
                       if (value == null || value.isEmpty) {
                         return 'Le mot de passe est requis';
                       }
-                      if (value.length < 8) {
-                        return 'Au moins 8 caractères requis';
+                      if (value.length < 6) {
+                        return 'Minimum 6 caractères';
                       }
                       return null;
                     },
                   ),
                   const SizedBox(height: 16),
 
-                  // Password confirmation
-                  AppTextField(
-                    label: 'Confirmer le mot de passe',
-                    hint: 'Retapez votre mot de passe',
-                    controller: _passwordConfirmationController,
+                  // Confirm password
+                  TextFormField(
+                    controller: _confirmPasswordController,
                     obscureText: _obscureConfirmPassword,
                     textInputAction: TextInputAction.done,
-                    prefixIcon: Icon(
-                      Icons.lock_outlined,
-                      color: AppColors.textSecondary,
-                    ),
-                    suffixIcon: IconButton(
-                      icon: Icon(
-                        _obscureConfirmPassword
-                            ? Icons.visibility_off_outlined
-                            : Icons.visibility_outlined,
-                        color: AppColors.textSecondary,
+                    onFieldSubmitted: (_) => _handleRegister(),
+                    decoration: InputDecoration(
+                      labelText: 'Confirmer le mot de passe',
+                      prefixIcon: const Icon(Icons.lock_outline),
+                      suffixIcon: IconButton(
+                        icon: Icon(
+                          _obscureConfirmPassword
+                              ? Icons.visibility_off_outlined
+                              : Icons.visibility_outlined,
+                        ),
+                        onPressed: () {
+                          setState(() {
+                            _obscureConfirmPassword = !_obscureConfirmPassword;
+                          });
+                        },
                       ),
-                      onPressed: () {
-                        setState(() {
-                          _obscureConfirmPassword =
-                              !_obscureConfirmPassword;
-                        });
-                      },
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(12),
+                      ),
                     ),
                     validator: (value) {
-                      if (value == null || value.isEmpty) {
-                        return 'La confirmation est requise';
-                      }
                       if (value != _passwordController.text) {
                         return 'Les mots de passe ne correspondent pas';
                       }
                       return null;
                     },
                   ),
-                  const SizedBox(height: 24),
+                  const SizedBox(height: 32),
 
                   // Register button
-                  AppButton(
-                    text: 'Créer mon compte',
-                    onPressed: _register,
-                    isLoading: _isLoading,
+                  FilledButton(
+                    onPressed: authProvider.isLoading ? null : _handleRegister,
+                    style: FilledButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(vertical: 16),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                    ),
+                    child: authProvider.isLoading
+                        ? const SizedBox(
+                      width: 24,
+                      height: 24,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: Colors.white,
+                      ),
+                    )
+                        : const Text(
+                      'Créer mon compte',
+                      style: TextStyle(fontSize: 16),
+                    ),
                   ),
                   const SizedBox(height: 24),
 
@@ -442,28 +298,15 @@ class _RegisterScreenState extends State<RegisterScreen> {
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
                       Text(
-                        'Déjà un compte ?',
-                        style: AppTextStyles.bodyMedium.copyWith(
-                          color: AppColors.textSecondary,
-                        ),
+                        'Déjà un compte ? ',
+                        style: theme.textTheme.bodyMedium,
                       ),
                       TextButton(
-                        onPressed: () {
-                          Navigator.of(context).pushReplacementNamed(
-                            LoginScreen.routeName,
-                          );
-                        },
-                        child: Text(
-                          'Se connecter',
-                          style: AppTextStyles.bodyMedium.copyWith(
-                            color: AppColors.primary,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
+                        onPressed: () => context.pop(),
+                        child: const Text('Se connecter'),
                       ),
                     ],
                   ),
-                  const SizedBox(height: 16),
                 ],
               ),
             ),

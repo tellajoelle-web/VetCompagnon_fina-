@@ -1,115 +1,347 @@
+/// Provider de gestion des dossiers médicaux et actes médicaux.
+///
+/// Gère :
+/// - Dossier médical d'un animal (historique complet)
+/// - Consultations directes (create/detail/treatments)
+/// - Rapports d'actes médicaux (9 types)
+/// - Prescriptions et délivrance
+/// - Pièces jointes médicales
+library;
+
+import 'dart:io';
+
 import 'package:flutter/foundation.dart';
 
-import 'package:vetcompagnon/core/utils/result.dart';
-import 'package:vetcompagnon/data/repositories/medical_repository.dart';
+import '../core/errors/failures.dart';
+import '../core/utils/result.dart';
+import '../data/models/medical_record_model.dart';
+import '../data/repositories/medical_repository.dart';
 
+enum ViewState { initial, loading, success, error }
+
+/// Provider de gestion des dossiers médicaux.
 class MedicalProvider extends ChangeNotifier {
-  final MedicalRepository _repo;
-  MedicalProvider(this._repo);
+  final MedicalRepository _repository;
 
-  bool _isLoading = false;
-  String? _error;
+  MedicalProvider({required MedicalRepository repository})
+      : _repository = repository;
 
-  bool get isLoading => _isLoading;
-  String? get error => _error;
+  // =========================================================================
+  // État — Dossier médical
+  // =========================================================================
 
-  /// Crée une consultation directe.
-  Future<bool> createConsultation({
-    required String animalId,
-    String? appointmentId,
-    double? weight,
-    int? heartRate,
-    int? respiratoryRate,
-    double? temperature,
-    String? mucousMembranes,
-    String? generalState,
-    String? ownerComplaint,
-    String? symptoms,
-    String? suspicion,
-    String? exams,
-    String? diagnosis,
-    String? evolution,
-    String? notes,
-  }) async {
-    _isLoading = true;
-    _error = null;
+  ViewState _recordState = ViewState.initial;
+  ViewState get recordState => _recordState;
+
+  MedicalRecordModel? _medicalRecord;
+  MedicalRecordModel? get medicalRecord => _medicalRecord;
+
+  Failure? _recordFailure;
+  Failure? get recordFailure => _recordFailure;
+
+  // =========================================================================
+  // État — Consultation
+  // =========================================================================
+
+  ViewState _consultationState = ViewState.initial;
+  ViewState get consultationState => _consultationState;
+
+  MedicalActModel? _currentConsultation;
+  MedicalActModel? get currentConsultation => _currentConsultation;
+
+  Failure? _consultationFailure;
+  Failure? get consultationFailure => _consultationFailure;
+
+  // =========================================================================
+  // État — Actions
+  // =========================================================================
+
+  bool _isSubmitting = false;
+  bool get isSubmitting => _isSubmitting;
+
+  Failure? _actionFailure;
+  Failure? get actionFailure => _actionFailure;
+
+  // =========================================================================
+  // Dossier médical d'un animal
+  // =========================================================================
+
+  Future<void> loadMedicalRecords(String animalId) async {
+    _recordState = ViewState.loading;
+    _recordFailure = null;
     notifyListeners();
-    final result = await _repo.createConsultation(
-      animalId: animalId,
-      appointmentId: appointmentId,
-      weight: weight,
-      heartRate: heartRate,
-      respiratoryRate: respiratoryRate,
-      temperature: temperature,
-      mucousMembranes: mucousMembranes,
-      generalState: generalState,
-      ownerComplaint: ownerComplaint,
-      symptoms: symptoms,
-      suspicion: suspicion,
-      exams: exams,
-      diagnosis: diagnosis,
-      evolution: evolution,
-      notes: notes,
+
+    final result = await _repository.getMedicalRecords(animalId);
+
+    await result.fold(
+      onSuccess: (record) {
+        _medicalRecord = record;
+        _recordState = ViewState.success;
+      },
+      onError: (failure) {
+        _recordFailure = failure;
+        _recordState = ViewState.error;
+      },
     );
-    _isLoading = false;
-    if (result is Failure) _error = (result as Failure).message;
+
     notifyListeners();
-    return result is Success;
   }
 
-  /// Enregistre le rapport d'un acte médical (tous types confondus).
-  Future<bool> saveMedicalReport(
-    String medicalActId, {
-    double? weight,
-    double? temperature,
-    String? notes,
-    double? billingPrice,
-    double? billingTaxRate,
-    required Map<String, dynamic> reportData,
-    String? nextVaccinationDatetime,
-    List<int>? reminderHours,
-  }) async {
-    _isLoading = true;
-    _error = null;
+  // =========================================================================
+  // Consultation directe (create)
+  // =========================================================================
+
+  Future<MedicalActModel?> createConsultation(
+      ConsultationFormData data,
+      ) async {
+    _isSubmitting = true;
+    _actionFailure = null;
     notifyListeners();
-    final result = await _repo.saveMedicalReport(
-      medicalActId,
-      weight: weight,
-      temperature: temperature,
-      notes: notes,
-      billingPrice: billingPrice,
-      billingTaxRate: billingTaxRate,
-      reportData: reportData,
-      nextVaccinationDatetime: nextVaccinationDatetime,
-      reminderHours: reminderHours,
+
+    MedicalActModel? createdConsultation;
+    final result = await _repository.createConsultation(data);
+
+    await result.fold(
+      onSuccess: (consultation) {
+        createdConsultation = consultation;
+      },
+      onError: (failure) {
+        _actionFailure = failure;
+      },
     );
-    _isLoading = false;
-    if (result is Failure) _error = (result as Failure).message;
+
+    _isSubmitting = false;
     notifyListeners();
-    return result is Success;
+    return createdConsultation;
   }
 
-  /// Ajoute des traitements à une consultation.
-  Future<bool> addTreatments(String consultationId, List<Map<String, dynamic>> treatments) async {
-    _isLoading = true;
-    _error = null;
+  // =========================================================================
+  // Détail d'une consultation
+  // =========================================================================
+
+  Future<void> loadConsultationDetail(String id) async {
+    _consultationState = ViewState.loading;
+    _consultationFailure = null;
     notifyListeners();
-    final result = await _repo.addTreatments(consultationId, treatments);
-    _isLoading = false;
-    if (result is Failure) _error = (result as Failure).message;
+
+    final result = await _repository.getConsultation(id);
+
+    await result.fold(
+      onSuccess: (consultation) {
+        _currentConsultation = consultation;
+        _consultationState = ViewState.success;
+      },
+      onError: (failure) {
+        _consultationFailure = failure;
+        _consultationState = ViewState.error;
+      },
+    );
+
     notifyListeners();
-    return result is Success;
   }
 
-  /// Délivre une ordonnance.
-  Future<bool> dispensePrescription(String prescriptionId, List<Map<String, dynamic>> items) async {
-    _isLoading = true;
-    _error = null;
+  // =========================================================================
+  // Ajouter des traitements
+  // =========================================================================
+
+  Future<bool> addTreatments({
+    required String consultationId,
+    required List<TreatmentFormData> treatments,
+  }) async {
+    _isSubmitting = true;
+    _actionFailure = null;
     notifyListeners();
-    final result = await _repo.dispensePrescription(prescriptionId, items);
-    _isLoading = false;
-    if (result is Failure) _error = (result as Failure).message;
+
+    final result = await _repository.addTreatments(
+      consultationId: consultationId,
+      treatments: treatments,
+    );
+
+    bool success = false;
+    await result.fold(
+      onSuccess: (_) {
+        // Recharge la consultation pour avoir les traitements à jour
+        loadConsultationDetail(consultationId);
+        success = true;
+      },
+      onError: (failure) {
+        _actionFailure = failure;
+      },
+    );
+
+    _isSubmitting = false;
     notifyListeners();
-    return result is Success;
+    return success;
+  }
+
+  // =========================================================================
+  // Rapport d'acte médical (agenda)
+  // =========================================================================
+
+  Future<MedicalActCompletionResponse?> submitMedicalActReport({
+    required String actId,
+    required MedicalActReportFormData data,
+  }) async {
+    _isSubmitting = true;
+    _actionFailure = null;
+    notifyListeners();
+
+    MedicalActCompletionResponse? response;
+    final result = await _repository.submitMedicalActReport(
+      actId: actId,
+      data: data,
+    );
+
+    await result.fold(
+      onSuccess: (res) {
+        response = res;
+      },
+      onError: (failure) {
+        _actionFailure = failure;
+      },
+    );
+
+    _isSubmitting = false;
+    notifyListeners();
+    return response;
+  }
+
+  // =========================================================================
+  // Supprimer un acte médical
+  // =========================================================================
+
+  Future<bool> deleteMedicalAct(String actId) async {
+    _isSubmitting = true;
+    _actionFailure = null;
+    notifyListeners();
+
+    final result = await _repository.deleteMedicalAct(actId);
+
+    bool success = false;
+    await result.fold(
+      onSuccess: (_) {
+        success = true;
+      },
+      onError: (failure) {
+        _actionFailure = failure;
+      },
+    );
+
+    _isSubmitting = false;
+    notifyListeners();
+    return success;
+  }
+
+  // =========================================================================
+  // Délivrance d'ordonnance
+  // =========================================================================
+
+  Future<PrescriptionDispenseResponse?> dispensePrescription({
+    required String prescriptionId,
+    required DispenseFormData data,
+  }) async {
+    _isSubmitting = true;
+    _actionFailure = null;
+    notifyListeners();
+
+    PrescriptionDispenseResponse? response;
+    final result = await _repository.dispensePrescription(
+      prescriptionId: prescriptionId,
+      data: data,
+    );
+
+    await result.fold(
+      onSuccess: (res) {
+        response = res;
+      },
+      onError: (failure) {
+        _actionFailure = failure;
+      },
+    );
+
+    _isSubmitting = false;
+    notifyListeners();
+    return response;
+  }
+
+  // =========================================================================
+  // Pièces jointes
+  // =========================================================================
+
+  Future<bool> uploadAttachment({
+    required String reportId,
+    required File file,
+    String? category,
+    String? description,
+  }) async {
+    _isSubmitting = true;
+    _actionFailure = null;
+    notifyListeners();
+
+    final result = await _repository.uploadAttachment(
+      reportId: reportId,
+      file: file,
+      category: category,
+      description: description,
+    );
+
+    bool success = false;
+    await result.fold(
+      onSuccess: (_) {
+        success = true;
+      },
+      onError: (failure) {
+        _actionFailure = failure;
+      },
+    );
+
+    _isSubmitting = false;
+    notifyListeners();
+    return success;
+  }
+
+  Future<bool> deleteAttachment(String attachmentId) async {
+    _isSubmitting = true;
+    _actionFailure = null;
+    notifyListeners();
+
+    final result = await _repository.deleteAttachment(attachmentId);
+
+    bool success = false;
+    await result.fold(
+      onSuccess: (_) {
+        success = true;
+      },
+      onError: (failure) {
+        _actionFailure = failure;
+      },
+    );
+
+    _isSubmitting = false;
+    notifyListeners();
+    return success;
+  }
+
+  // =========================================================================
+  // Helpers
+  // =========================================================================
+
+  void clearMedicalRecord() {
+    _medicalRecord = null;
+    _recordState = ViewState.initial;
+    _recordFailure = null;
+    notifyListeners();
+  }
+
+  void clearConsultation() {
+    _currentConsultation = null;
+    _consultationState = ViewState.initial;
+    _consultationFailure = null;
+    notifyListeners();
+  }
+
+  void clearActionFailure() {
+    _actionFailure = null;
+    notifyListeners();
   }
 }

@@ -10,9 +10,11 @@ dependencies:
   flutter:
     sdk: flutter
   cupertino_icons: ^1.0.6
+  path: ^1.9.0
 
   # --- Architecture & Gestion d'état ---
   provider: ^6.1.2
+  equatable: ^2.1.0   # ✅ AJOUTÉ — version stable
 
   # --- Réseau & API ---
   dio: ^5.5.0+1

@@ -1,17 +1,15 @@
+/// Écran Comptabilité — Dashboard + Factures/Devis + Dépenses.
+library;
+
 import 'package:flutter/material.dart';
-import 'package:flutter_animate/flutter_animate.dart';
 import 'package:provider/provider.dart';
 
-import 'package:vetcompagnon/core/theme/app_colors.dart';
-import 'package:vetcompagnon/core/theme/app_text_styles.dart';
-import 'package:vetcompagnon/core/utils/money_utils.dart';
-import 'package:vetcompagnon/data/models/accounting_model.dart';
-import 'package:vetcompagnon/providers/accounting_provider.dart';
-import 'package:vetcompagnon/shared/feedback/snackbars.dart';
-import 'package:vetcompagnon/shared/widgets/app_button.dart';
-import 'package:vetcompagnon/shared/widgets/app_text_field.dart';
-import 'package:vetcompagnon/shared/widgets/empty_state.dart';
-import 'package:vetcompagnon/shared/widgets/skeleton_loader.dart';
+import '../../../core/theme/app_colors.dart';
+import '../../../data/models/accounting_model.dart';
+import '../../../providers/accounting_provider.dart';
+import '../../../shared/widgets/empty_state.dart';
+import '../../../shared/widgets/error_state.dart';
+import '../../../shared/widgets/skeleton_loader.dart';
 
 class AccountingScreen extends StatefulWidget {
   const AccountingScreen({super.key});
@@ -20,353 +18,552 @@ class AccountingScreen extends StatefulWidget {
   State<AccountingScreen> createState() => _AccountingScreenState();
 }
 
-class _AccountingScreenState extends State<AccountingScreen> {
+class _AccountingScreenState extends State<AccountingScreen>
+    with SingleTickerProviderStateMixin {
+  late TabController _tabController;
+
   @override
   void initState() {
     super.initState();
+    _tabController = TabController(length: 3, vsync: this);
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      final p = context.read<AccountingProvider>();
-      p.loadDashboard();
-      p.loadDocuments();
-      p.loadExpenses();
+      final provider = context.read<AccountingProvider>();
+      provider.loadDashboard();
+      provider.loadDocuments();
+      provider.loadExpenses();
     });
   }
 
   @override
-  Widget build(BuildContext context) {
-    final provider = context.watch<AccountingProvider>();
+  void dispose() {
+    _tabController.dispose();
+    super.dispose();
+  }
 
-    return DefaultTabController(
-      length: 3,
-      child: Scaffold(
-        appBar: AppBar(
-          title: const Text('Comptabilité'),
-          bottom: const TabBar(tabs: [
-            Tab(text: 'Tableau de bord'),
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('Comptabilité'),
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.download),
+            tooltip: 'Exporter CSV',
+            onPressed: () => _handleExport(),
+          ),
+          IconButton(
+            icon: const Icon(Icons.add),
+            tooltip: 'Nouveau document',
+            onPressed: () {
+              // TODO: Dialog création document
+            },
+          ),
+        ],
+        bottom: TabBar(
+          controller: _tabController,
+          tabs: const [
+            Tab(text: 'Dashboard'),
             Tab(text: 'Documents'),
             Tab(text: 'Dépenses'),
-          ]),
-        ),
-        body: TabBarView(
-          children: [
-            _DashboardTab(provider: provider),
-            _DocumentsTab(provider: provider),
-            _ExpensesTab(provider: provider),
           ],
         ),
       ),
+      body: TabBarView(
+        controller: _tabController,
+        children: [
+          _buildDashboardTab(context),
+          _buildDocumentsTab(context),
+          _buildExpensesTab(context),
+        ],
+      ),
     );
   }
-}
 
-class _DashboardTab extends StatelessWidget {
-  const _DashboardTab({required this.provider});
-  final AccountingProvider provider;
+  // =========================================================================
+  // Dashboard
+  // =========================================================================
 
-  @override
-  Widget build(BuildContext context) {
-    final dash = provider.dashboard;
-    if (dash == null) return const Center(child: CircularProgressIndicator());
+  Widget _buildDashboardTab(BuildContext context) {
+    final provider = context.watch<AccountingProvider>();
 
-    final stats = dash['stats'] as Map<String, dynamic>? ?? {};
-    final revenue = (stats['revenue'] as num?)?.toDouble() ?? 0;
-    final expenses = (stats['expenses'] as num?)?.toDouble() ?? 0;
-    final netBalance = (stats['net_balance'] as num?)?.toDouble() ?? 0;
-    final pendingInvoices = (stats['pending_invoices_amount'] as num?)?.toDouble() ?? 0;
-    final unpaidCount = stats['unpaid_invoices_count'] ?? 0;
+    switch (provider.dashboardState) {
+      case ViewState.loading:
+        return const DashboardSkeleton();
+      case ViewState.error:
+        return ErrorState.generic(
+          message: provider.dashboardFailure?.message,
+          onRetry: () => provider.loadDashboard(),
+        );
+      case ViewState.success:
+        final dashboard = provider.dashboard;
+        if (dashboard == null) return const SizedBox.shrink();
+        return _buildDashboardContent(context, dashboard);
+      case ViewState.initial:
+        return const SizedBox.shrink();
+    }
+  }
 
-    return ListView(
-      padding: const EdgeInsets.all(16),
-      children: [
-        _StatCard(label: 'Revenus', value: MoneyUtils.formatMoney(revenue), color: AppColors.statusActive, icon: Icons.trending_up),
-        const SizedBox(height: 12),
-        _StatCard(label: 'Dépenses', value: MoneyUtils.formatMoney(expenses), color: AppColors.statusUrgent, icon: Icons.trending_down),
-        const SizedBox(height: 12),
-        _StatCard(label: 'Solde net', value: MoneyUtils.formatMoney(netBalance), color: AppColors.primary, icon: Icons.account_balance),
-        const SizedBox(height: 12),
-        _StatCard(label: 'Factures en attente', value: '${unpaidCount} (${MoneyUtils.formatMoney(pendingInvoices)})', color: AppColors.statusPending, icon: Icons.receipt),
-      ],
+  Widget _buildDashboardContent(
+      BuildContext context, AccountingDashboardModel dashboard) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+    final stats = dashboard.stats;
+
+    return RefreshIndicator(
+      onRefresh: () => provider.loadDashboard(),
+      child: ListView(
+        padding: const EdgeInsets.all(16),
+        children: [
+          // KPI Cards
+          GridView.count(
+            shrinkWrap: true,
+            physics: const NeverScrollableScrollPhysics(),
+            crossAxisCount: 2,
+            mainAxisSpacing: 12,
+            crossAxisSpacing: 12,
+            childAspectRatio: 1.5,
+            children: [
+              _buildKpiCard(
+                context,
+                title: 'Chiffre d\'affaires',
+                value: _formatMoney(stats.revenue),
+                icon: Icons.trending_up,
+                color: AppColors.success,
+              ),
+              _buildKpiCard(
+                context,
+                title: 'Dépenses',
+                value: _formatMoney(stats.expenses),
+                icon: Icons.trending_down,
+                color: AppColors.error,
+              ),
+              _buildKpiCard(
+                context,
+                title: 'Solde net',
+                value: _formatMoney(stats.netBalance),
+                icon: Icons.account_balance_wallet,
+                color: colorScheme.primary,
+              ),
+              _buildKpiCard(
+                context,
+                title: 'Impayés',
+                value: '${stats.unpaidInvoicesCount}',
+                subtitle: _formatMoney(stats.pendingInvoicesAmount),
+                icon: Icons.warning_amber,
+                color: AppColors.warning,
+              ),
+            ],
+          ),
+          const SizedBox(height: 24),
+
+          // Répartition CA par source
+          Text(
+            'Répartition du CA',
+            style: theme.textTheme.titleMedium,
+          ),
+          const SizedBox(height: 12),
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                children: [
+                  _buildSourceRow(
+                      context, 'Manuel', stats.revenueBySource.manual),
+                  _buildSourceRow(context, 'Actes médicaux',
+                      stats.revenueBySource.medicalAct),
+                  _buildSourceRow(context, 'Ordonnances',
+                      stats.revenueBySource.prescription),
+                  _buildSourceRow(context, 'Ventes comptoir',
+                      stats.revenueBySource.pharmacySale),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 24),
+
+          // Documents récents
+          Text(
+            'Documents récents',
+            style: theme.textTheme.titleMedium,
+          ),
+          const SizedBox(height: 12),
+          if (dashboard.recentDocuments.isEmpty)
+            const Card(
+              child: Padding(
+                padding: EdgeInsets.all(24),
+                child: Center(child: Text('Aucun document récent')),
+              ),
+            )
+          else
+            ...dashboard.recentDocuments.map(
+                  (doc) => _buildDocumentSummaryCard(context, doc),
+            ),
+        ],
+      ),
     );
   }
-}
 
-class _StatCard extends StatelessWidget {
-  const _StatCard({required this.label, required this.value, required this.color, required this.icon});
-  final String label;
-  final String value;
-  final Color color;
-  final IconData icon;
-
-  @override
-  Widget build(BuildContext context) {
+  Widget _buildKpiCard(
+      BuildContext context, {
+        required String title,
+        required String value,
+        String? subtitle,
+        required IconData icon,
+        required Color color,
+      }) {
+    final theme = Theme.of(context);
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(16),
-        child: Row(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
-            Icon(icon, size: 32, color: color),
-            const SizedBox(width: 16),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(label, style: AppTextStyles.bodyMedium.copyWith(color: AppColors.textSecondary)),
-                  Text(value, style: AppTextStyles.titleLarge.copyWith(color: color)),
-                ],
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Text(
+                  title,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                ),
+                Icon(icon, color: color, size: 20),
+              ],
+            ),
+            Text(
+              value,
+              style: theme.textTheme.titleLarge?.copyWith(
+                fontWeight: FontWeight.bold,
+                color: color,
               ),
             ),
+            if (subtitle != null)
+              Text(
+                subtitle,
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+              ),
           ],
         ),
       ),
     );
   }
-}
 
-class _DocumentsTab extends StatelessWidget {
-  const _DocumentsTab({required this.provider});
-  final AccountingProvider provider;
-
-  @override
-  Widget build(BuildContext context) {
-    if (provider.isLoading && provider.documents.isEmpty) {
-      return ListView(children: List.generate(6, (_) => const SkeletonListItem()));
-    }
-    if (provider.documents.isEmpty) {
-      return const EmptyState(icon: Icons.receipt_outlined, title: 'Aucun document', subtitle: 'Créez une facture ou un devis');
-    }
-    return ListView.separated(
-      padding: const EdgeInsets.all(16),
-      itemCount: provider.documents.length,
-      separatorBuilder: (_, __) => const SizedBox(height: 8),
-      itemBuilder: (context, index) {
-        final doc = provider.documents[index];
-        return _DocCard(doc: doc).animate().fadeIn(delay: Duration(milliseconds: index * 30));
-      },
-    );
-  }
-}
-
-class _DocCard extends StatelessWidget {
-  const _DocCard({required this.doc});
-  final AccountingDocument doc;
-
-  @override
-  Widget build(BuildContext context) {
-    return Card(
-      child: ExpansionTile(
-        tilePadding: const EdgeInsets.symmetric(horizontal: 14),
-        title: Text('${doc.typeLabel} ${doc.number}', style: AppTextStyles.bodyMedium),
-        subtitle: Text(
-          '${doc.client?.name ?? '—'} • ${doc.formattedTotal}',
-          style: AppTextStyles.bodySmall.copyWith(color: AppColors.textSecondary),
-        ),
-        trailing: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-          decoration: BoxDecoration(color: doc.statusColor.withValues(alpha: 0.15), borderRadius: BorderRadius.circular(8)),
-          child: Text(doc.statusLabel, style: AppTextStyles.labelSmall.copyWith(color: doc.statusColor)),
-        ),
+  Widget _buildSourceRow(BuildContext context, String label, double amount) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 6),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
-          if (doc.notes != null) ListTile(dense: true, title: Text(doc.notes!)),
-          if (doc.amountDue > 0) ListTile(dense: true, title: Text('Reste à payer: ${MoneyUtils.formatMoney(doc.amountDue)}')),
-          ButtonBar(
-            children: [
-              if (doc.documentStatus == 'DRAFT')
-                TextButton(
-                  onPressed: () async {
-                    final ok = await context.read<AccountingProvider>().validateDocument(doc.id);
-                    if (context.mounted) AppSnackbars.success(context, ok ? 'Document validé' : 'Erreur');
-                  },
-                  child: const Text('Valider'),
-                ),
-              if (doc.documentStatus == 'VALIDATED' && doc.amountDue > 0)
-                TextButton(
-                  onPressed: () => _showPaymentDialog(context, doc),
-                  child: const Text('Encaisser'),
-                ),
-              if (doc.documentStatus != 'CANCELLED' && doc.documentStatus != 'PAID')
-                TextButton(
-                  onPressed: () => _showCancelDialog(context, doc),
-                  style: TextButton.styleFrom(foregroundColor: AppColors.error),
-                  child: const Text('Annuler'),
-                ),
-            ],
+          Text(label, style: Theme.of(context).textTheme.bodyMedium),
+          Text(
+            _formatMoney(amount),
+            style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+              fontWeight: FontWeight.bold,
+            ),
           ),
         ],
       ),
     );
   }
 
-  void _showPaymentDialog(BuildContext context, AccountingDocument doc) {
-    final amountCtrl = TextEditingController(text: doc.amountDue.toStringAsFixed(0));
-    final method = ValueNotifier<String>('CASH');
-    showDialog(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Encaisser un paiement'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
+  Widget _buildDocumentSummaryCard(
+      BuildContext context, AccountingDocumentSummaryModel doc) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+    final statusColor = _getDocumentStatusColor(doc.documentStatus);
+
+    return Card(
+      margin: const EdgeInsets.only(bottom: 8),
+      child: ListTile(
+        leading: CircleAvatar(
+          backgroundColor: colorScheme.primaryContainer,
+          child: Icon(
+            doc.documentType == 'INVOICE' ? Icons.receipt : Icons.description,
+            color: colorScheme.onPrimaryContainer,
+          ),
+        ),
+        title: Text(doc.number),
+        subtitle: Text(
+          doc.client?.displayName ?? 'Client anonyme',
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+        ),
+        trailing: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          crossAxisAlignment: CrossAxisAlignment.end,
           children: [
-            AppTextField(label: 'Montant (FCFA)', hint: 'Montant', controller: amountCtrl, keyboardType: TextInputType.number),
-            const SizedBox(height: 12),
-            ValueListenableBuilder(
-              valueListenable: method,
-              builder: (_, val, __) => DropdownButtonFormField<String>(
-                decoration: const InputDecoration(labelText: 'Méthode', border: OutlineInputBorder()),
-                value: val,
-                items: const [
-                  DropdownMenuItem(value: 'CASH', child: Text('Espèces')),
-                  DropdownMenuItem(value: 'CARD', child: Text('Carte')),
-                  DropdownMenuItem(value: 'TRANSFER', child: Text('Virement')),
-                  DropdownMenuItem(value: 'MOBILE_MONEY', child: Text('Mobile Money')),
-                ],
-                onChanged: (v) => method.value = v ?? 'CASH',
+            Text(
+              _formatMoney(doc.totalAmount),
+              style: theme.textTheme.bodyMedium?.copyWith(
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+              decoration: BoxDecoration(
+                color: statusColor.withOpacity(0.1),
+                borderRadius: BorderRadius.circular(6),
+              ),
+              child: Text(
+                doc.documentStatus,
+                style: theme.textTheme.labelSmall?.copyWith(
+                  color: statusColor,
+                  fontWeight: FontWeight.bold,
+                ),
               ),
             ),
           ],
         ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Annuler')),
-          TextButton(
-            onPressed: () async {
-              Navigator.pop(ctx);
-              final ok = await context.read<AccountingProvider>().recordPayment(
-                doc.id,
-                double.tryParse(amountCtrl.text) ?? 0,
-                method.value,
-              );
-              if (context.mounted) AppSnackbars.success(context, ok ? 'Paiement enregistré' : 'Erreur');
-            },
-            child: const Text('Encaisser'),
-          ),
-        ],
+        onTap: () {
+          // TODO: Navigation vers détail
+        },
       ),
     );
   }
 
-  void _showCancelDialog(BuildContext context, AccountingDocument doc) {
-    final reasonCtrl = TextEditingController();
-    showDialog(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Annuler le document'),
-        content: AppTextField(label: 'Motif d\'annulation', hint: 'Motif', controller: reasonCtrl, maxLines: 2),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Retour')),
-          TextButton(
-            onPressed: () async {
-              if (reasonCtrl.text.trim().isEmpty) return;
-              Navigator.pop(ctx);
-              final ok = await context.read<AccountingProvider>().cancelDocument(doc.id, reasonCtrl.text.trim());
-              if (context.mounted) AppSnackbars.success(context, ok ? 'Document annulé' : 'Erreur');
+  // =========================================================================
+  // Documents
+  // =========================================================================
+
+  Widget _buildDocumentsTab(BuildContext context) {
+    final provider = context.watch<AccountingProvider>();
+
+    switch (provider.documentsState) {
+      case ViewState.loading:
+        return const Padding(
+          padding: EdgeInsets.all(16),
+          child: ListSkeleton(itemCount: 8),
+        );
+      case ViewState.error:
+        return ErrorState.generic(
+          message: provider.documentsFailure?.message,
+          onRetry: () => provider.loadDocuments(),
+        );
+      case ViewState.success:
+        if (provider.documents.isEmpty) {
+          return EmptyState(
+            icon: Icons.receipt_long,
+            title: 'Aucun document',
+            description: 'Créez votre première facture ou devis.',
+            actionLabel: 'Nouveau document',
+            onAction: () {
+              // TODO: Dialog création
             },
-            style: TextButton.styleFrom(foregroundColor: AppColors.error),
-            child: const Text('Confirmer'),
+          );
+        }
+        return RefreshIndicator(
+          onRefresh: () => provider.loadDocuments(refresh: true),
+          child: ListView.builder(
+            padding: const EdgeInsets.all(16),
+            itemCount: provider.documents.length,
+            itemBuilder: (context, index) {
+              final doc = provider.documents[index];
+              return _buildDocumentSummaryCard(context, doc);
+            },
           ),
-        ],
-      ),
-    );
+        );
+      case ViewState.initial:
+        return const SizedBox.shrink();
+    }
   }
-}
 
-class _ExpensesTab extends StatelessWidget {
-  const _ExpensesTab({required this.provider});
-  final AccountingProvider provider;
+  // =========================================================================
+  // Dépenses
+  // =========================================================================
 
-  @override
-  Widget build(BuildContext context) {
+  Widget _buildExpensesTab(BuildContext context) {
+    final provider = context.watch<AccountingProvider>();
+
     return Column(
       children: [
         Padding(
           padding: const EdgeInsets.all(16),
-          child: AppButton(text: 'Nouvelle dépense', onPressed: () => _showExpenseDialog(context), icon: Icons.add),
+          child: FilledButton.icon(
+            onPressed: () {
+              // TODO: Dialog création dépense
+            },
+            icon: const Icon(Icons.add),
+            label: const Text('Nouvelle dépense'),
+          ),
         ),
-        Expanded(
-          child: provider.expenses.isEmpty
-              ? const EmptyState(icon: Icons.money_off_outlined, title: 'Aucune dépense', subtitle: 'Enregistrez vos dépenses de clinique')
-              : ListView.builder(
-                  itemCount: provider.expenses.length,
-                  itemBuilder: (context, index) {
-                    final e = provider.expenses[index];
-                    return Card(
-                      margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-                      child: ListTile(
-                        title: Text(e.description ?? e.categoryLabel),
-                        subtitle: Text('${e.categoryLabel} • ${e.statusLabel}'),
-                        trailing: Column(
-                          crossAxisAlignment: CrossAxisAlignment.end,
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            Text(MoneyUtils.formatMoney(e.amount), style: AppTextStyles.bodyMedium),
-                            if (e.supplierName != null)
-                              Text(e.supplierName!, style: AppTextStyles.bodySmall.copyWith(color: AppColors.textSecondary)),
-                          ],
-                        ),
-                      ),
-                    );
-                  },
-                ),
-        ),
+        Expanded(child: _buildExpensesList(context, provider)),
       ],
     );
   }
 
-  void _showExpenseDialog(BuildContext context) {
-    final amountCtrl = TextEditingController();
-    final descCtrl = TextEditingController();
-    final supplierCtrl = TextEditingController();
-    final category = ValueNotifier<String>('SUPPLIES');
-    showDialog(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setState) => AlertDialog(
-          title: const Text('Nouvelle dépense'),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                AppTextField(label: 'Montant (FCFA)', hint: 'Montant', controller: amountCtrl, keyboardType: TextInputType.number),
-                const SizedBox(height: 12),
-                DropdownButtonFormField<String>(
-                  decoration: const InputDecoration(labelText: 'Catégorie', border: OutlineInputBorder()),
-                  value: category.value,
-                  items: const [
-                    DropdownMenuItem(value: 'SUPPLIES', child: Text('Fournitures')),
-                    DropdownMenuItem(value: 'EQUIPMENT', child: Text('Équipement')),
-                    DropdownMenuItem(value: 'MEDICATIONS', child: Text('Médicaments')),
-                    DropdownMenuItem(value: 'MAINTENANCE', child: Text('Maintenance')),
-                    DropdownMenuItem(value: 'TRANSPORT', child: Text('Transport')),
-                    DropdownMenuItem(value: 'OTHER', child: Text('Autre')),
-                  ],
-                  onChanged: (v) => category.value = v ?? 'SUPPLIES',
-                ),
-                const SizedBox(height: 12),
-                AppTextField(label: 'Description', hint: 'Description', controller: descCtrl),
-                const SizedBox(height: 12),
-                AppTextField(label: 'Fournisseur', hint: 'Nom du fournisseur', controller: supplierCtrl),
-              ],
-            ),
+  Widget _buildExpensesList(
+      BuildContext context, AccountingProvider provider) {
+    switch (provider.expensesState) {
+      case ViewState.loading:
+        return const Padding(
+          padding: EdgeInsets.all(16),
+          child: ListSkeleton(itemCount: 5),
+        );
+      case ViewState.error:
+        return ErrorState.generic(
+          message: provider.expensesFailure?.message,
+          onRetry: () => provider.loadExpenses(),
+        );
+      case ViewState.success:
+        if (provider.expenses.isEmpty) {
+          return EmptyState(
+            icon: Icons.money_off,
+            title: 'Aucune dépense',
+            description: 'Enregistrez votre première dépense.',
+          );
+        }
+        return RefreshIndicator(
+          onRefresh: () => provider.loadExpenses(refresh: true),
+          child: ListView.builder(
+            padding: const EdgeInsets.all(16),
+            itemCount: provider.expenses.length,
+            itemBuilder: (context, index) {
+              final expense = provider.expenses[index];
+              return _buildExpenseCard(context, expense);
+            },
           ),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Annuler')),
-            TextButton(
-              onPressed: () async {
-                Navigator.pop(ctx);
-                final ok = await provider.createExpense({
-                  'amount': double.tryParse(amountCtrl.text) ?? 0,
-                  'category': category.value,
-                  'status': 'PAID',
-                  'description': descCtrl.text.trim(),
-                  if (supplierCtrl.text.isNotEmpty) 'supplier_name': supplierCtrl.text.trim(),
-                  'expense_date': DateTime.now().toIso8601String().split('T')[0],
-                  'payment_method': 'CASH',
-                });
-                if (context.mounted) AppSnackbars.success(context, ok ? 'Dépense enregistrée' : 'Erreur');
-              },
-              child: const Text('Enregistrer'),
+        );
+      case ViewState.initial:
+        return const SizedBox.shrink();
+    }
+  }
+
+  Widget _buildExpenseCard(BuildContext context, ClinicExpenseModel expense) {
+    final theme = Theme.of(context);
+    final statusColor = _getExpenseStatusColor(expense.status);
+
+    return Card(
+      margin: const EdgeInsets.only(bottom: 8),
+      child: ListTile(
+        leading: CircleAvatar(
+          backgroundColor: statusColor.withOpacity(0.1),
+          child: Icon(
+            _getExpenseIcon(expense.category),
+            color: statusColor,
+          ),
+        ),
+        title: Text(expense.description, maxLines: 1, overflow: TextOverflow.ellipsis),
+        subtitle: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('${expense.category} • ${expense.expenseDate}'),
+            if (expense.supplierName != null)
+              Text(
+                'Fournisseur: ${expense.supplierName}',
+                style: theme.textTheme.bodySmall,
+              ),
+          ],
+        ),
+        trailing: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          crossAxisAlignment: CrossAxisAlignment.end,
+          children: [
+            Text(
+              _formatMoney(expense.amount),
+              style: theme.textTheme.bodyMedium?.copyWith(
+                fontWeight: FontWeight.bold,
+                color: AppColors.error,
+              ),
+            ),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+              decoration: BoxDecoration(
+                color: statusColor.withOpacity(0.1),
+                borderRadius: BorderRadius.circular(6),
+              ),
+              child: Text(
+                expense.status,
+                style: theme.textTheme.labelSmall?.copyWith(
+                  color: statusColor,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
             ),
           ],
         ),
       ),
     );
+  }
+
+  // =========================================================================
+  // Helpers
+  // =========================================================================
+
+  AccountingProvider get provider => context.read<AccountingProvider>();
+
+  Future<void> _handleExport() async {
+    final provider = context.read<AccountingProvider>();
+    final bytes = await provider.exportCsv();
+    if (!mounted) return;
+
+    if (bytes != null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Export CSV généré avec succès')),
+      );
+    } else if (provider.actionFailure != null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(provider.actionFailure!.message)),
+      );
+    }
+  }
+
+  String _formatMoney(double amount) {
+    return '${amount.toStringAsFixed(0)} FCFA';
+  }
+
+  Color _getDocumentStatusColor(String status) {
+    switch (status) {
+      case 'DRAFT':
+        return Colors.grey;
+      case 'VALIDATED':
+        return Colors.blue;
+      case 'PAID':
+        return AppColors.success;
+      case 'CANCELLED':
+        return AppColors.error;
+      default:
+        return Colors.grey;
+    }
+  }
+
+  Color _getExpenseStatusColor(String status) {
+    switch (status) {
+      case 'PAID':
+        return AppColors.success;
+      case 'PENDING':
+        return Colors.orange;
+      case 'PARTIAL':
+        return Colors.blue;
+      case 'OVERDUE':
+        return AppColors.error;
+      default:
+        return Colors.grey;
+    }
+  }
+
+  IconData _getExpenseIcon(String category) {
+    switch (category) {
+      case 'TRANSPORT':
+        return Icons.local_shipping;
+      case 'SUPPLIES':
+        return Icons.inventory;
+      case 'EQUIPMENT':
+        return Icons.build;
+      case 'PERSONNEL':
+        return Icons.people;
+      case 'MEDICATIONS':
+        return Icons.medical_services;
+      case 'MAINTENANCE':
+        return Icons.handyman;
+      case 'TRAINING':
+        return Icons.school;
+      default:
+        return Icons.category;
+    }
   }
 }

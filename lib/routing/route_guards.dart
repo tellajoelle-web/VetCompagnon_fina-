@@ -1,99 +1,214 @@
+/// Guards de routage pour GoRouter.
+///
+/// Fournit des fonctions de redirection selon l'état d'authentification.
+/// Compatible avec l'API native de GoRouter (pas auto_route).
+library;
+
+import 'package:flutter/material.dart';
+import 'package:go_router/go_router.dart';
+import 'package:provider/provider.dart';
+
+import '../config/app_routes.dart';
 import '../providers/auth_provider.dart';
 
-/// Stateless helper functions used by [AppRouter] to decide whether a
-/// route transition should be allowed or redirected.
+/// Helper centralisé pour les guards de routage.
 ///
-/// All methods are pure -- they only read from [AuthProvider] and never
-/// mutate state.
+/// Toutes les fonctions retournent :
+/// - `String?` : chemin de redirection si guard échoue
+/// - `null` : navigation autorisée
 class RouteGuards {
-  RouteGuards._(); // Prevent instantiation.
+  RouteGuards._();
 
-  // ---------------------------------------------------------------------------
-  // Paths that should be accessible without authentication
-  // ---------------------------------------------------------------------------
+  // =========================================================================
+  // 🔐 Guard : Utilisateur authentifié requis
+  // =========================================================================
 
-  /// Auth-related paths that never require an authenticated user.
-  static const _publicPaths = [
-    '/splash',
-    '/login',
-    '/register',
-    '/forgot-password',
-    '/reset-password',
-    '/verify-email',
-    '/onboarding',
-  ];
+  /// Redirige vers `/login` si l'utilisateur n'est pas connecté.
+  static String? requireAuth(BuildContext context, GoRouterState state) {
+    final auth = context.read<AuthProvider>();
 
-  // ---------------------------------------------------------------------------
-  // Predicates
-  // ---------------------------------------------------------------------------
+    if (auth.status == AuthStatus.unauthenticated ||
+        auth.status == AuthStatus.initial) {
+      return AppRoutes.login;
+    }
 
-  /// Returns `true` when the user has a valid authenticated session.
-  static bool isAuthenticated(AuthProvider auth) => auth.isAuthenticated;
-
-  /// Returns `true` when the user has completed the onboarding flow.
-  ///
-  /// Checks that the user exists, is authenticated, and has no outstanding
-  /// missing step (particularly `onboarding_info`).
-  static bool isOnboardingComplete(AuthProvider auth) {
-    if (!auth.isAuthenticated) return false;
-    if (auth.missingStep == 'onboarding_info') return false;
-    // Additionally verify the user profile has the required onboarding fields.
-    final user = auth.user;
-    if (user == null) return false;
-    return user.isSetupCompleted;
+    return null;
   }
 
-  // ---------------------------------------------------------------------------
-  // Redirect logic
-  // ---------------------------------------------------------------------------
+  // =========================================================================
+  // 🚫 Guard : Utilisateur NON authentifié requis (guest)
+  // =========================================================================
 
-  /// Returns a redirect path when the current [currentPath] should not be
-  /// accessible, or `null` when the navigation is allowed.
-  ///
-  /// Rules (evaluated in order):
-  ///
-  /// 1. If the user **is authenticated** and tries to visit a public-only
-  ///    path (e.g. `/login`, `/register`), redirect to `/dashboard`.
-  ///
-  /// 2. If the user **is not authenticated** and tries to visit a protected
-  ///    path, redirect to `/login`.
-  ///
-  /// 3. If the user **is authenticated but onboarding is incomplete**, redirect
-  ///    to `/onboarding` (unless already on that path).
-  ///
-  /// 4. Otherwise, return `null` (allow navigation).
-  static String? authRedirect(AuthProvider auth, String currentPath) {
-    final authenticated = isAuthenticated(auth);
-    final isPublic = _publicPaths.any((p) => currentPath.startsWith(p));
+  /// Redirige vers `/dashboard` si l'utilisateur est déjà connecté.
+  /// Utilisé pour les routes publiques (login, register, etc.).
+  static String? requireGuest(BuildContext context, GoRouterState state) {
+    final auth = context.read<AuthProvider>();
 
-    // 1. Authenticated user on a public page -> send to dashboard.
-    if (authenticated && isPublic) {
-      // Allow `/verify-email` and `/onboarding` when the user still has a
-      // missing step to complete.
-      if (auth.missingStep == 'email_verification' &&
-          currentPath == '/verify-email') {
-        return null;
-      }
-      if (auth.missingStep == 'onboarding_info' &&
-          currentPath == '/onboarding') {
-        return null;
-      }
-      return '/dashboard';
+    if (auth.status == AuthStatus.authenticated) {
+      return AppRoutes.dashboard;
     }
 
-    // 2. Unauthenticated user on a protected page -> send to login.
-    if (!authenticated && !isPublic) {
-      return '/login';
-    }
-
-    // 3. Authenticated but onboarding incomplete.
-    if (authenticated && !isOnboardingComplete(auth)) {
-      if (currentPath != '/onboarding') {
-        return '/onboarding';
-      }
-    }
-
-    // 4. Navigation is allowed.
     return null;
+  }
+
+  // =========================================================================
+  // 📧 Guard : Email vérifié requis
+  // =========================================================================
+
+  /// Redirige vers `/verify-email` si l'email n'est pas vérifié.
+  static String? requireEmailVerified(
+      BuildContext context,
+      GoRouterState state,
+      ) {
+    final auth = context.read<AuthProvider>();
+
+    if (auth.status != AuthStatus.authenticated) {
+      return AppRoutes.login;
+    }
+
+    if (auth.needsEmailVerification &&
+        state.matchedLocation != AppRoutes.verifyEmail) {
+      return AppRoutes.verifyEmail;
+    }
+
+    return null;
+  }
+
+  // =========================================================================
+  // 🎯 Guard : Onboarding complété requis
+  // =========================================================================
+
+  /// Redirige vers `/onboarding` si le setup n'est pas terminé.
+  static String? requireOnboardingComplete(
+      BuildContext context,
+      GoRouterState state,
+      ) {
+    final auth = context.read<AuthProvider>();
+
+    if (auth.status != AuthStatus.authenticated) {
+      return AppRoutes.login;
+    }
+
+    if (auth.needsEmailVerification) {
+      return AppRoutes.verifyEmail;
+    }
+
+    if (auth.needsOnboarding &&
+        state.matchedLocation != AppRoutes.onboarding) {
+      return AppRoutes.onboarding;
+    }
+
+    return null;
+  }
+
+  // =========================================================================
+  // 👑 Guard : Rôle spécifique requis
+  // =========================================================================
+
+  /// Redirige vers `/dashboard` si l'utilisateur n'a pas le rôle requis.
+  ///
+  /// ✅ CORRECTION : Type de retour `String? Function(...)` au lieu de `String Function(...)`
+  static String? Function(BuildContext, GoRouterState) requireRole(
+      List<String> allowedRoles, {
+        String redirectTo = AppRoutes.dashboard,
+      }) {
+    return (BuildContext context, GoRouterState state) {
+      final auth = context.read<AuthProvider>();
+
+      if (auth.status != AuthStatus.authenticated) {
+        return AppRoutes.login;
+      }
+
+      final userRole = auth.user?.role;
+      if (userRole == null || !allowedRoles.contains(userRole)) {
+        return redirectTo;
+      }
+
+      return null; // ✅ Maintenant OK car le type de retour est String?
+    };
+  }
+
+  /// Redirige si l'utilisateur n'a aucun des rôles autorisés.
+  static String? Function(BuildContext, GoRouterState) requireAnyRole(
+      List<String> allowedRoles, {
+        String redirectTo = AppRoutes.dashboard,
+      }) {
+    return requireRole(allowedRoles, redirectTo: redirectTo);
+  }
+
+  // =========================================================================
+  // 🔢 Guard : PIN requis pour modules financiers
+  // =========================================================================
+
+  /// Redirige vers `/settings` si le PIN n'est pas configuré
+  /// (pour les rôles professionnels).
+  static String? requirePin(
+      BuildContext context,
+      GoRouterState state,
+      ) {
+    final auth = context.read<AuthProvider>();
+
+    if (auth.status != AuthStatus.authenticated) {
+      return AppRoutes.login;
+    }
+
+    final user = auth.user;
+    if (user != null && !user.isClient && !user.isPinSet) {
+      return AppRoutes.settings;
+    }
+
+    return null;
+  }
+
+  // =========================================================================
+  // 🏠 Guard combiné : Auth + Email + Onboarding
+  // =========================================================================
+
+  /// Guard principal pour toutes les routes protégées.
+  /// Vérifie dans l'ordre : auth → email → onboarding.
+  static String? requireFullyAuthenticated(
+      BuildContext context,
+      GoRouterState state,
+      ) {
+    final auth = context.read<AuthProvider>();
+
+    // 1. Auth requise
+    if (auth.status == AuthStatus.unauthenticated ||
+        auth.status == AuthStatus.initial) {
+      return AppRoutes.login;
+    }
+
+    // 2. Email vérifié
+    if (auth.needsEmailVerification &&
+        state.matchedLocation != AppRoutes.verifyEmail) {
+      return AppRoutes.verifyEmail;
+    }
+
+    // 3. Onboarding complété
+    if (auth.needsOnboarding &&
+        state.matchedLocation != AppRoutes.onboarding) {
+      return AppRoutes.onboarding;
+    }
+
+    return null;
+  }
+}
+
+/// Extension helper pour vérifier l'état d'auth dans les widgets.
+extension AuthGuardHelpers on BuildContext {
+  /// Vérifie si l'utilisateur est authentifié.
+  bool get isAuthenticated {
+    return watch<AuthProvider>().status == AuthStatus.authenticated;
+  }
+
+  /// Vérifie si l'utilisateur a le rôle spécifié.
+  bool hasRole(String role) {
+    return watch<AuthProvider>().user?.role == role;
+  }
+
+  /// Vérifie si l'utilisateur a l'un des rôles spécifiés.
+  bool hasAnyRole(List<String> roles) {
+    final userRole = watch<AuthProvider>().user?.role;
+    return userRole != null && roles.contains(userRole);
   }
 }

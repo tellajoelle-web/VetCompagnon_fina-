@@ -1,78 +1,81 @@
+/// Repository des dictionnaires (espèces, races).
+library;
+
 import 'package:dio/dio.dart';
-import 'package:vetcompagnon/config/app_config.dart';
-import 'package:vetcompagnon/core/constants/api_endpoints.dart';
-import 'package:vetcompagnon/core/utils/result.dart';
-import 'package:vetcompagnon/data/models/animal_model.dart';
 
+import '../../core/errors/exceptions.dart';
+import '../../core/errors/failures.dart';
+import '../../core/network/api_client.dart';
+import '../../core/utils/result.dart';
+import '../models/animal_model.dart';
+
+/// Repository des dictionnaires.
 class DictionaryRepository {
-  final Dio _dio;
-  DictionaryRepository(this._dio);
+  final ApiClient _apiClient;
 
-  String _url(String endpoint) =>
-      '${AppConfig.baseUrl}${AppConfig.apiPrefix}$endpoint';
+  DictionaryRepository({required ApiClient apiClient}) : _apiClient = apiClient;
 
-  /// GET /dictionary/species -> List<Species>
-  Future<Result<List<Species>>> getSpecies() async {
+  /// Liste toutes les espèces.
+  Future<Result<List<SpeciesModel>>> getSpecies() async {
     try {
-      final response = await _dio.get(_url(ApiEndpoints.species));
-      final dynamic root = response.data is Map<String, dynamic>
-          ? response.data['data']
-          : null;
-      final Map<String, dynamic> data =
-          root is Map<String, dynamic> ? root : <String, dynamic>{};
+      final response = await _apiClient.get<Map<String, dynamic>>(
+        '/dictionary/species',
+      );
 
-      final list = (data['species'] as List<dynamic>? ?? [])
-          .map((e) => Species.fromJson(e as Map<String, dynamic>))
-          .toList();
+      final data = response.data?['data'] as Map<String, dynamic>? ?? {};
+      final species = (data['species'] as List<dynamic>?)
+          ?.map((e) => SpeciesModel.fromJson(e as Map<String, dynamic>))
+          .toList() ??
+          [];
 
-      return Result.success(list);
+      return Result.success(species);
     } on DioException catch (e) {
-      return Result.failure(_extractMessage(e), e.response?.statusCode);
+      return Result.error(_mapDioError(e));
     } catch (e) {
-      return Result.failure(e.toString());
+      return Result.error(_mapGenericError(e));
     }
   }
 
-  /// GET /dictionary/breeds/{species_id} -> List<Breed>
-  Future<Result<List<Breed>>> getBreeds(String speciesId) async {
+  /// Liste les races d'une espèce.
+  Future<Result<List<BreedModel>>> getBreeds(String speciesId) async {
     try {
-      final endpoint =
-          ApiEndpoints.breeds.replaceAll('{species_id}', speciesId);
-      final response = await _dio.get(_url(endpoint));
-      final dynamic root = response.data is Map<String, dynamic>
-          ? response.data['data']
-          : null;
-      final Map<String, dynamic> data =
-          root is Map<String, dynamic> ? root : <String, dynamic>{};
+      final response = await _apiClient.get<Map<String, dynamic>>(
+        '/dictionary/breeds/$speciesId',
+      );
 
-      final list = (data['breeds'] as List<dynamic>? ?? [])
-          .map((e) => Breed.fromJson(e as Map<String, dynamic>))
-          .toList();
+      final data = response.data?['data'] as Map<String, dynamic>? ?? {};
+      final breeds = (data['breeds'] as List<dynamic>?)
+          ?.map((e) => BreedModel.fromJson(e as Map<String, dynamic>))
+          .toList() ??
+          [];
 
-      return Result.success(list);
+      return Result.success(breeds);
     } on DioException catch (e) {
-      return Result.failure(_extractMessage(e), e.response?.statusCode);
+      return Result.error(_mapDioError(e));
     } catch (e) {
-      return Result.failure(e.toString());
+      return Result.error(_mapGenericError(e));
     }
   }
 
-  String _extractMessage(DioException e) {
-    final data = e.response?.data;
-    if (data is Map<String, dynamic>) {
-      if (data['message'] is String) {
-        return data['message'] as String;
-      }
-      if (data['errors'] is Map) {
-        final errors = data['errors'] as Map;
-        for (final value in errors.values) {
-          if (value is List && value.isNotEmpty) {
-            return value.first.toString();
-          }
-          if (value is String) return value;
-        }
-      }
+  // =========================================================================
+  // 🛠️ Helpers
+  // =========================================================================
+
+  Failure _mapDioError(DioException e) {
+    final error = e.error;
+    if (error is NotFoundException) {
+      return const NotFoundFailure();
     }
-    return e.message ?? 'Une erreur est survenue';
+    if (error is ServerException) {
+      return ServerFailure(
+        message: error.message,
+        statusCode: error.statusCode,
+      );
+    }
+    return ServerFailure(message: e.message ?? 'Erreur inconnue');
+  }
+
+  Failure _mapGenericError(Object e) {
+    return ServerFailure(message: e.toString());
   }
 }

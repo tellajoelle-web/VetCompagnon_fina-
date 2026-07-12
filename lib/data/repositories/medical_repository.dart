@@ -1,197 +1,293 @@
+/// Repository de gestion des dossiers médicaux et actes médicaux.
+library;
+
+import 'dart:io';
+
 import 'package:dio/dio.dart';
 
-import 'package:vetcompagnon/config/app_config.dart';
-import 'package:vetcompagnon/core/constants/api_endpoints.dart';
-import 'package:vetcompagnon/core/utils/result.dart';
+import '../../core/errors/exceptions.dart';
+import '../../core/errors/failures.dart';
+import '../../core/network/api_client.dart';
+import '../../core/utils/result.dart';
+import '../models/medical_record_model.dart';
 
-/// Repository des actes médicaux : consultation, rapports (9 types),
-/// traitements, pièces jointes et délivrance d'ordonnance.
+/// Repository de gestion des dossiers médicaux.
 class MedicalRepository {
-  final Dio _dio;
-  MedicalRepository(this._dio);
+  final ApiClient _apiClient;
 
-  String _url(String e) => '${AppConfig.baseUrl}${AppConfig.apiPrefix}$e';
-  String _id(String e, String id) => e.replaceAll('{id}', id);
+  MedicalRepository({required ApiClient apiClient}) : _apiClient = apiClient;
 
-  String _msg(DioException e, String fallback) {
-    final data = e.response?.data;
-    if (data is Map && data['message'] is String) return data['message'];
-    return e.message ?? fallback;
+  // =========================================================================
+  // 📋 Dossier médical
+  // =========================================================================
+
+  /// Récupère le dossier médical complet d'un animal.
+  Future<Result<MedicalRecordModel>> getMedicalRecords(String animalId) async {
+    try {
+      final response = await _apiClient.get<Map<String, dynamic>>(
+        '/animals/$animalId/medical-records',
+      );
+
+      final data = response.data?['data'] as Map<String, dynamic>? ?? {};
+      return Result.success(MedicalRecordModel.fromJson(data));
+    } on DioException catch (e) {
+      return Result.error(_mapDioError(e));
+    } catch (e) {
+      return Result.error(_mapGenericError(e));
+    }
   }
 
-  // ─── Consultations ──────────────────────────────────────────────────────
+  // =========================================================================
+  // 🩺 Consultations directes
+  // =========================================================================
 
-  /// POST /consultations — Crée une consultation directe.
-  Future<Result<Map<String, dynamic>>> createConsultation({
-    required String animalId,
-    String? appointmentId,
-    double? weight,
-    int? heartRate,
-    int? respiratoryRate,
-    double? temperature,
-    String? mucousMembranes,
-    String? generalState,
-    String? ownerComplaint,
-    String? symptoms,
-    String? suspicion,
-    String? exams,
-    String? diagnosis,
-    String? evolution,
-    String? notes,
+  /// Crée une consultation directe (VET/SUPERVISOR).
+  Future<Result<MedicalActModel>> createConsultation(
+      ConsultationFormData data,
+      ) async {
+    try {
+      final response = await _apiClient.post<Map<String, dynamic>>(
+        '/consultations',
+        data: data.toJson(),
+      );
+
+      final responseData = response.data?['data'] as Map<String, dynamic>? ?? {};
+      return Result.success(MedicalActModel.fromJson(responseData));
+    } on DioException catch (e) {
+      return Result.error(_mapDioError(e));
+    } catch (e) {
+      return Result.error(_mapGenericError(e));
+    }
+  }
+
+  /// Détail d'une consultation.
+  Future<Result<MedicalActModel>> getConsultation(String id) async {
+    try {
+      final response = await _apiClient.get<Map<String, dynamic>>(
+        '/consultations/$id',
+      );
+
+      final data = response.data?['data'] as Map<String, dynamic>? ?? {};
+      return Result.success(MedicalActModel.fromJson(data));
+    } on DioException catch (e) {
+      return Result.error(_mapDioError(e));
+    } catch (e) {
+      return Result.error(_mapGenericError(e));
+    }
+  }
+
+  /// Ajoute des traitements à une consultation.
+  Future<Result<List<PrescribedMedicationModel>>> addTreatments({
+    required String consultationId,
+    required List<TreatmentFormData> treatments,
   }) async {
     try {
-      final res = await _dio.post(_url(ApiEndpoints.consultations), data: {
-        'animal_id': animalId,
-        if (appointmentId != null) 'appointment_id': appointmentId,
-        if (weight != null) 'weight': weight,
-        if (heartRate != null) 'heart_rate': heartRate,
-        if (respiratoryRate != null) 'respiratory_rate': respiratoryRate,
-        if (temperature != null) 'temperature': temperature,
-        if (mucousMembranes != null) 'mucous_membranes': mucousMembranes,
-        if (generalState != null) 'general_state': generalState,
-        if (ownerComplaint != null) 'owner_complaint': ownerComplaint,
-        if (symptoms != null) 'symptoms': symptoms,
-        if (suspicion != null) 'suspicion': suspicion,
-        if (exams != null) 'exams': exams,
-        if (diagnosis != null) 'diagnosis': diagnosis,
-        if (evolution != null) 'evolution': evolution,
-        if (notes != null) 'notes': notes,
-      });
-      return Result.success(_extractData(res));
-    } on DioException catch (e) {
-      return Result.failure(_msg(e, 'Erreur création consultation'), e.response?.statusCode);
-    } catch (e) {
-      return Result.failure('Erreur: $e');
-    }
-  }
-
-  /// GET /consultations/{id} — Détail d'une consultation.
-  Future<Result<Map<String, dynamic>>> getConsultation(String id) async {
-    try {
-      final res = await _dio.get(_url(_id(ApiEndpoints.consultationDetail, id)));
-      return Result.success(_extractData(res));
-    } on DioException catch (e) {
-      return Result.failure(_msg(e, 'Erreur'), e.response?.statusCode);
-    }
-  }
-
-  /// POST /consultations/{id}/treatments — Ajoute des traitements.
-  Future<Result<Map<String, dynamic>>> addTreatments(
-    String consultationId,
-    List<Map<String, dynamic>> treatments,
-  ) async {
-    try {
-      final res = await _dio.post(
-        _url(_id(ApiEndpoints.consultationTreatments, consultationId)),
-        data: {'treatments': treatments},
+      final response = await _apiClient.post<Map<String, dynamic>>(
+        '/consultations/$consultationId/treatments',
+        data: {
+          'treatments': treatments.map((t) => t.toJson()).toList(),
+        },
       );
-      return Result.success(_extractData(res));
+
+      final data = response.data?['data'] as Map<String, dynamic>? ?? {};
+      final treatmentsData = (data['treatments'] as List<dynamic>?)
+          ?.map(
+            (e) => PrescribedMedicationModel.fromJson(
+          e as Map<String, dynamic>,
+        ),
+      )
+          .toList() ??
+          [];
+
+      return Result.success(treatmentsData);
     } on DioException catch (e) {
-      return Result.failure(_msg(e, 'Erreur'), e.response?.statusCode);
+      return Result.error(_mapDioError(e));
+    } catch (e) {
+      return Result.error(_mapGenericError(e));
     }
   }
 
-  // ─── Rapports d'actes médicaux (agenda) ──────────────────────────────────
+  // =========================================================================
+  // 📝 Actes médicaux (agenda)
+  // =========================================================================
 
-  /// POST /medical-acts/{id}/report — Enregistre le rapport d'un acte.
-  ///
-  /// [reportData] contient les données spécifiques au type d'acte.
-  /// [nextVaccinationDatetime] et [reminderHours] pour la vaccination.
-  Future<Result<Map<String, dynamic>>> saveMedicalReport(
-    String medicalActId, {
-    double? weight,
-    double? temperature,
-    String? notes,
-    double? billingPrice,
-    double? billingTaxRate,
-    required Map<String, dynamic> reportData,
-    String? nextVaccinationDatetime,
-    List<int>? reminderHours,
+  /// Enregistre le rapport d'un acte médical (VET/SUPERVISOR).
+  Future<Result<MedicalActCompletionResponse>> submitMedicalActReport({
+    required String actId,
+    required MedicalActReportFormData data,
   }) async {
     try {
-      final body = <String, dynamic>{
-        'report_data': reportData,
-        if (weight != null) 'weight': weight,
-        if (temperature != null) 'temperature': temperature,
-        if (notes != null) 'notes': notes,
-        if (billingPrice != null) 'billing_price': billingPrice,
-        if (billingTaxRate != null) 'billing_tax_rate': billingTaxRate,
-        if (nextVaccinationDatetime != null)
-          'next_vaccination_datetime': nextVaccinationDatetime,
-        if (reminderHours != null) 'reminder_hours': reminderHours,
-      };
-      final res = await _dio.post(
-        _url(_id(ApiEndpoints.medicalActReport, medicalActId)),
-        data: body,
+      final response = await _apiClient.post<Map<String, dynamic>>(
+        '/medical-acts/$actId/report',
+        data: data.toJson(),
       );
-      return Result.success(_extractData(res));
+
+      final responseData = response.data?['data'] as Map<String, dynamic>? ?? {};
+      return Result.success(
+        MedicalActCompletionResponse.fromJson(responseData),
+      );
     } on DioException catch (e) {
-      return Result.failure(_msg(e, 'Erreur enregistrement rapport'), e.response?.statusCode);
+      return Result.error(_mapDioError(e));
     } catch (e) {
-      return Result.failure('Erreur: $e');
+      return Result.error(_mapGenericError(e));
     }
   }
 
-  /// DELETE /medical-acts/{id} — Supprime un acte médical.
-  Future<Result<void>> deleteMedicalAct(String id) async {
+  /// Supprime un acte médical (VET/SUPERVISOR).
+  Future<Result<void>> deleteMedicalAct(String actId) async {
     try {
-      await _dio.delete(_url(_id(ApiEndpoints.deleteMedicalAct, id)));
-      return Result.success(null);
+      await _apiClient.delete('/medical-acts/$actId');
+      return const Result.success(null);
     } on DioException catch (e) {
-      return Result.failure(_msg(e, 'Erreur suppression'), e.response?.statusCode);
+      return Result.error(_mapDioError(e));
+    } catch (e) {
+      return Result.error(_mapGenericError(e));
     }
   }
 
-  // ─── Pièces jointes médicales ────────────────────────────────────────────
+  // =========================================================================
+  // 💊 Prescriptions
+  // =========================================================================
 
-  /// POST /medical-reports/{id}/attachments — Ajoute une pièce jointe.
-  Future<Result<Map<String, dynamic>>> addAttachment(
-    String reportId, {
-    required String filePath,
+  /// Délivre une ordonnance (VET/SUPERVISOR/SELLER).
+  Future<Result<PrescriptionDispenseResponse>> dispensePrescription({
+    required String prescriptionId,
+    required DispenseFormData data,
+  }) async {
+    try {
+      final response = await _apiClient.post<Map<String, dynamic>>(
+        '/prescriptions/$prescriptionId/dispense',
+        data: data.toJson(),
+      );
+
+      final responseData = response.data?['data'] as Map<String, dynamic>? ?? {};
+      return Result.success(
+        PrescriptionDispenseResponse.fromJson(responseData),
+      );
+    } on DioException catch (e) {
+      return Result.error(_mapDioError(e));
+    } catch (e) {
+      return Result.error(_mapGenericError(e));
+    }
+  }
+
+  // =========================================================================
+  // 📁 Pièces jointes médicales
+  // =========================================================================
+
+  /// Ajoute une pièce jointe à un rapport médical.
+  Future<Result<MedicalAttachmentModel>> uploadAttachment({
+    required String reportId,
+    required File file,
     String? category,
     String? description,
   }) async {
     try {
       final formData = FormData.fromMap({
-        'file': await MultipartFile.fromFile(filePath),
+        'file': await MultipartFile.fromFile(
+          file.path,
+          filename: file.uri.pathSegments.last,
+        ),
         if (category != null) 'category': category,
         if (description != null) 'description': description,
       });
-      final res = await _dio.post(
-        _url(_id(ApiEndpoints.medicalReportAttachments, reportId)),
-        data: formData,
+
+      final response = await _apiClient.upload<Map<String, dynamic>>(
+        '/medical-reports/$reportId/attachments',
+        formData: formData,
       );
-      return Result.success(_extractData(res));
+
+      final data = response.data?['data'] as Map<String, dynamic>? ?? {};
+      return Result.success(MedicalAttachmentModel.fromJson(data));
     } on DioException catch (e) {
-      return Result.failure(_msg(e, 'Erreur upload'), e.response?.statusCode);
+      return Result.error(_mapDioError(e));
+    } catch (e) {
+      return Result.error(_mapGenericError(e));
     }
   }
 
-  // ─── Délivrance d'ordonnance ─────────────────────────────────────────────
-
-  /// POST /prescriptions/{id}/dispense — Délivre une ordonnance.
-  Future<Result<Map<String, dynamic>>> dispensePrescription(
-    String prescriptionId,
-    List<Map<String, dynamic>> items,
-  ) async {
+  /// Supprime une pièce jointe médicale.
+  Future<Result<void>> deleteAttachment(String attachmentId) async {
     try {
-      final res = await _dio.post(
-        _url(_id(ApiEndpoints.dispensePrescription, prescriptionId)),
-        data: {'items': items},
-      );
-      return Result.success(_extractData(res));
+      await _apiClient.delete('/medical-attachments/$attachmentId');
+      return const Result.success(null);
     } on DioException catch (e) {
-      return Result.failure(_msg(e, 'Erreur délivrance'), e.response?.statusCode);
+      return Result.error(_mapDioError(e));
+    } catch (e) {
+      return Result.error(_mapGenericError(e));
     }
   }
 
-  Map<String, dynamic> _extractData(Response res) {
-    if (res.data is Map) {
-      final raw = res.data['data'];
-      if (raw is Map<String, dynamic>) return raw;
-      if (raw is Map) return Map<String, dynamic>.from(raw);
-      if (res.data['data'] != null) return {'data': res.data['data']};
+  // =========================================================================
+  // 🛠️ Helpers
+  // =========================================================================
+
+  Failure _mapDioError(DioException e) {
+    final error = e.error;
+    if (error is ValidationException) {
+      return ValidationFailure(message: error.message, errors: error.errors);
     }
-    return <String, dynamic>{};
+    if (error is NotFoundException) return const NotFoundFailure();
+    if (error is ForbiddenException) return const ForbiddenFailure();
+    if (error is ServerException) {
+      return ServerFailure(message: error.message, statusCode: error.statusCode);
+    }
+    return ServerFailure(message: e.message ?? 'Erreur inconnue');
+  }
+
+  Failure _mapGenericError(Object e) => ServerFailure(message: e.toString());
+}
+
+/// Réponse de la complétion d'un acte médical.
+class MedicalActCompletionResponse {
+  final String medicalActId;
+  final String status;
+  final DateTime? endedAt;
+  final Map<String, dynamic>? appointment;
+
+  const MedicalActCompletionResponse({
+    required this.medicalActId,
+    required this.status,
+    this.endedAt,
+    this.appointment,
+  });
+
+  factory MedicalActCompletionResponse.fromJson(Map<String, dynamic> json) {
+    return MedicalActCompletionResponse(
+      medicalActId: json['medical_act_id'] as String? ?? '',
+      status: json['status'] as String? ?? 'COMPLETED',
+      endedAt: json['ended_at'] != null
+          ? DateTime.tryParse(json['ended_at'] as String)
+          : null,
+      appointment: json['appointment'] as Map<String, dynamic>?,
+    );
+  }
+}
+
+/// Réponse de la délivrance d'une ordonnance.
+class PrescriptionDispenseResponse {
+  final String prescriptionId;
+  final bool delivered;
+  final List<PrescribedMedicationModel> medications;
+
+  const PrescriptionDispenseResponse({
+    required this.prescriptionId,
+    required this.delivered,
+    required this.medications,
+  });
+
+  factory PrescriptionDispenseResponse.fromJson(Map<String, dynamic> json) {
+    return PrescriptionDispenseResponse(
+      prescriptionId: json['prescription_id'] as String? ?? '',
+      delivered: json['delivered'] as bool? ?? false,
+      medications: (json['medications'] as List<dynamic>?)
+          ?.map(
+            (e) => PrescribedMedicationModel.fromJson(
+          e as Map<String, dynamic>,
+        ),
+      )
+          .toList() ??
+          [],
+    );
   }
 }
